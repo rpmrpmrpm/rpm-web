@@ -3,7 +3,7 @@
   // disk, and the same for the label of the disc.
   import { importer, importQueue } from '../../app';
   import type { CoverKind, PickedPicture } from '../../import/cover-search';
-  import type { ImportRow } from '../../import/queue';
+  import type { ImportRow, PictureOrigin } from '../../import/queue';
   import { text } from '../../strings/loc';
   import ArtWell from './ArtWell.svelte';
   import CoverFinder from './CoverFinder.svelte';
@@ -12,6 +12,20 @@
 
   let cover = $state<string | null>(null);
   let disc = $state<string | null>(null);
+  let coverOrigin = $state<PictureOrigin | null>(null);
+  let discOrigin = $state<PictureOrigin | null>(null);
+
+  // Where each picture is, said under it.
+  const said = (origin: PictureOrigin | null): string =>
+    origin === 'files'
+      ? text('Queue_ArtInFiles')
+      : origin === 'folder'
+        ? text('Queue_ArtInFolder')
+        : origin === 'picked'
+          ? text('Queue_ArtPicked')
+          : origin === 'none'
+            ? text('Queue_ArtNone')
+            : '';
   let finding = $state<CoverKind | null>(null);
 
   const first = $derived(rows[0] ?? null);
@@ -31,10 +45,12 @@
     const row = first;
     let current = true;
     let address: string | null = null;
-    void (row ? importer.coverOf(row).catch(() => null) : Promise.resolve(null)).then((picture) => {
+    coverOrigin = null;
+    void (row ? importer.coverFound(row).catch(() => null) : Promise.resolve(null)).then((found) => {
       if (!current) return;
-      address = picture ? addressOf(picture) : null;
+      address = found?.picture ? addressOf(found.picture) : null;
       cover = address;
+      coverOrigin = row ? (found?.origin ?? 'none') : null;
     });
     return () => {
       current = false;
@@ -44,10 +60,18 @@
 
   $effect(() => {
     void version;
-    const picture = first?.disc;
-    const address = picture ? addressOf(picture) : null;
-    disc = address;
+    const row = first;
+    let current = true;
+    let address: string | null = null;
+    discOrigin = null;
+    void (row ? importer.discFound(row).catch(() => null) : Promise.resolve(null)).then((found) => {
+      if (!current) return;
+      address = found?.picture ? addressOf(found.picture) : null;
+      disc = address;
+      discOrigin = row ? (found?.origin ?? 'none') : null;
+    });
     return () => {
+      current = false;
       if (address) URL.revokeObjectURL(address);
     };
   });
@@ -64,6 +88,7 @@
   <ArtWell
     label={text('Queue_TagPanelCover')}
     shown={cover}
+    caption={said(coverOrigin)}
     chosen={hasCover}
     finder={text('CoverSearch_Heading')}
     onTake={(picture) => importQueue.setCover(rows, picture)}
@@ -73,6 +98,7 @@
   <ArtWell
     label={text('Queue_TagPanelDiscLabel')}
     shown={disc}
+    caption={said(discOrigin)}
     chosen={hasDisc}
     finder={text('CoverSearch_HeadingDisc')}
     onTake={(picture) => importQueue.setDisc(rows, picture)}

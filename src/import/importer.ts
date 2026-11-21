@@ -6,9 +6,11 @@ import { ApiError, type Api } from '../api/http';
 import type { CloudQuota } from '../api/wire';
 import { readQuota } from '../api/wire';
 import { coverKeyForTrack, discKeyForTrack } from '../library/art-key';
+import type { Catalogue, Imported } from './explicit-fill';
+import { askFor, byRecord, findRelease, flagsFor } from './explicit-fill';
 import type { ImportMedia } from './media';
 import { relativePath } from './naming';
-import type { ImportQueue, ImportRow } from './queue';
+import type { ImportQueue, ImportRow, PictureOrigin } from './queue';
 
 const FREE_KILOBITS = 128;
 const HEAD_KILOBITS = 96;
@@ -160,7 +162,13 @@ export class Importer {
     private readonly holdings: Holdings,
     private readonly queue: ImportQueue,
     private readonly newId: () => string = () => crypto.randomUUID(),
+    // Where the explicit flags of an import's records are looked up after the run. None: they are not.
+    private readonly explicitCatalogue: Catalogue | null = null,
   ) {}
+
+  // The look-up of explicit flags that follows the last run, so a test or a caller can wait for it. It gives
+  // the number of songs it flagged.
+  flagging: Promise<number> = Promise.resolve(0);
 
   private note(row: ImportRow, state: ImportRow['state'], note: string | null = null) {
     row.state = state;
@@ -179,14 +187,25 @@ export class Importer {
   }
 
   async coverOf(row: ImportRow): Promise<{ bytes: Uint8Array; mime: string } | null> {
-    if (row.cover) return row.cover;
+    return (await this.coverFound(row)).picture;
+  }
+
+  // The cover and where it is: picked here, inside the file, or the image beside it.
+  async coverFound(row: ImportRow): Promise<{ picture: { bytes: Uint8Array; mime: string } | null; origin: PictureOrigin }> {
+    if (row.cover) return { picture: row.cover, origin: 'picked' };
     if (row.hasArt) {
       const embedded = await this.media.art(row.file);
-      if (embedded) return embedded;
+      if (embedded) return { picture: embedded, origin: 'files' };
     }
-    const folder = row.path.includes('/') ? row.path.slice(0, row.path.lastIndexOf('/')) : '';
-    const file = this.queue.covers.get(folder);
-    return file ? { bytes: new Uint8Array(await file.arrayBuffer()), mime: file.type || 'image/jpeg' } : null;
+    const file = this.queue.covers.get(folderOfRow(row));
+    return file ? { picture: { bytes: new Uint8Array(await file.arrayBuffer()), mime: file.type || 'image/jpeg' }, origin: 'folder' } : { picture: null, origin: 'none' };
+  }
+
+  // The picture of the disc and where it is: picked here, or a scan that arrived beside the file.
+  async discFound(row: ImportRow): Promise<{ picture: { bytes: Uint8Array; mime: string } | null; origin: PictureOrigin }> {
+    if (row.disc) return { picture: row.disc, origin: 'picked' };
+    const file = this.queue.discs.get(folderOfRow(row));
+    return file ? { picture: { bytes: new Uint8Array(await file.arrayBuffer()), mime: file.type || 'image/jpeg' }, origin: 'folder' } : { picture: null, origin: 'none' };
   }
 
   // The album's cover, once per album per run. Best effort: a sleeve that will not upload never fails a
@@ -204,13 +223,14 @@ export class Importer {
     }
   }
 
-  // The disc label, by the same rules as the cover, under its own key.
+  // The disc label, by the same rules as the cover, under its own key: the one picked here, or else a scan
+  // of the disc that arrived beside the file.
   private async uploadDisc(row: ImportRow) {
-    const disc = row.disc;
-    if (!disc || disc.bytes.length > MAX_COVER_BYTES) return;
     try {
       const key = await discKeyForTrack(row.tags.AlbumArtist, row.tags.Artist, row.tags.Album);
       if (this.discsDone.has(key)) return;
+      const disc = (await this.discFound(row)).picture;
+      if (!disc || disc.bytes.length > MAX_COVER_BYTES) return;
       this.discsDone.add(key);
       const mime = normalizeMime(disc.mime);
       const slot = await this.post<{ url: string }>(`cloud/art/${key}?contentType=${encodeURIComponent(mime)}`, undefined);
@@ -359,12 +379,15 @@ export class Importer {
     }
 
     const pending = [...rows];
+    const imported: Imported[] = [];
     let through = 0;
     const lane = async () => {
       while (pending.length > 0 && !full && !this.stopped) {
         const row = pending.shift()!;
         try {
-          await this.withTries(row, Math.floor(Date.now() / 1000));
+          const outcome = await this.withTries(row, Math.floor(Date.now() / 1000));
+          // Only a track uploaded in this run. One the account already held keeps what its catalogue says.
+          if ('rpmId' in outcome && row.state === 'done') imported.push(importedSong(row, outcome.rpmId));
         } catch {
           full = true;
           this.note(row, 'failed', 'Rpm_Error_StorageFull');
@@ -376,7 +399,38 @@ export class Importer {
 
     for (const row of pending) this.note(row, 'ready');
     this.running = false;
+    // After the run, never in its way.
+    this.flagging = this.flagExplicit(imported).catch(() => 0);
     return full ? 'full' : this.stopped ? 'stopped' : 'done';
+  }
+
+  // Looks up the explicit flag of the records this run uploaded, and writes the flags found onto their
+  // catalogue rows (see explicit-fill.ts). One record at a time, two requests at most each. A call that fails
+  // ends the pass: the next records would meet the same silence.
+  private async flagExplicit(imported: readonly Imported[]): Promise<number> {
+    const catalogue = this.explicitCatalogue;
+    if (!catalogue || !imported.length) return 0;
+    let flagged = 0;
+    for (const record of byRecord(imported)) {
+      const ask = askFor(record);
+      if (!ask) continue;
+      let release;
+      try {
+        release = await findRelease(catalogue, ask);
+      } catch {
+        break;
+      }
+      if (!release) continue;
+      const flags = flagsFor(record, release);
+      if (!flags.size) continue;
+      try {
+        await this.post('cloud/catalog/tags', { items: [...flags].map(([rpmId, advisory]) => ({ rpmId, tags: { advisory } })) });
+        flagged += flags.size;
+      } catch {
+        // Best effort. The track stays as its file described it.
+      }
+    }
+    return flagged;
   }
 
   stop() {
@@ -396,4 +450,19 @@ export class Importer {
     }
     return this.withTries(row, addedAt);
   }
+}
+
+const folderOfRow = (row: ImportRow): string => (row.path.includes('/') ? row.path.slice(0, row.path.lastIndexOf('/')) : '');
+
+// What the explicit look-up needs to know about one uploaded song.
+function importedSong(row: ImportRow, rpmId: string): Imported {
+  const tags = row.tags;
+  return {
+    rpmId,
+    song: { title: tags.Title, seconds: tags.DurationSeconds ?? 0, disc: tags.DiscNumber ?? 0, track: tags.TrackNumber ?? 0, advisory: tags.Advisory ?? 0 },
+    album: tags.Album,
+    artist: tags.Artist,
+    albumArtist: tags.AlbumArtist,
+    releaseId: typeof tags.MusicBrainzReleaseId === 'string' ? tags.MusicBrainzReleaseId : null,
+  };
 }

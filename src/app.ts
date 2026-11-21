@@ -141,7 +141,7 @@ export const remoteTags = new RemoteTags(sidecars);
 export const lyrics = new Lyrics(api);
 export const importMedia = new WorkerMedia();
 export const importQueue = new ImportQueue();
-export const importer = new Importer(api, importMedia, browserTransfers, catalogue, importQueue);
+export const importer = new Importer(api, importMedia, browserTransfers, catalogue, importQueue, undefined, releaseLookup);
 export const recogniser = new Recogniser(api, importMedia, importQueue);
 export const queueKeeper = new QueueKeeper(importQueue, browserQueue);
 

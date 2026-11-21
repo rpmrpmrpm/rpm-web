@@ -48,6 +48,8 @@ export interface ReleaseTrack {
   movementNumber?: number;
   movementCount?: number;
   composers?: string | null;
+  // The explicit flag the listing gives this track: 1 explicit, 2 clean (the edited version), 0 not known.
+  advisory?: number;
 }
 
 export interface ReleaseDetail {
@@ -156,6 +158,7 @@ interface CatalogTrack {
   movementNumber?: number;
   movementCount?: number;
   composers?: string;
+  advisory?: number;
 }
 
 interface CatalogDetail {
@@ -195,6 +198,7 @@ function rpmTrack(track: CatalogTrack, releaseArtist: string | null, position: n
     movementNumber: track.movementNumber ?? 0,
     movementCount: track.movementCount ?? 0,
     composers: blank(track.composers),
+    advisory: track.advisory === 1 || track.advisory === 2 ? track.advisory : 0,
   };
 }
 

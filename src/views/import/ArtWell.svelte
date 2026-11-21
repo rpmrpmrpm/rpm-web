@@ -3,9 +3,11 @@
   import type { PickedPicture } from '../../import/cover-search';
   import { text } from '../../strings/loc';
 
-  let { label, shown, chosen, finder, onTake, onFind, onRemove }: {
+  let { label, shown, caption = '', chosen, finder, onTake, onFind, onRemove }: {
     label: string;
     shown: string | null;
+    // Where the picture is, in a few words under it. Empty while that is still being looked for.
+    caption?: string;
     chosen: boolean;
     finder: string;
     onTake: (picture: PickedPicture) => void;
@@ -53,6 +55,7 @@
   >
     {#if shown}<img src={shown} alt="" />{/if}
   </div>
+  {#if caption}<small class="origin">{caption}</small>{/if}
   {#if refusal}<p role="alert">{refusal}</p>{/if}
   <div class="keys">
     <button class="tool" onclick={onFind}>{finder}</button>
@@ -73,6 +76,11 @@
   span {
     color: var(--text-soft);
     font-size: 11.5px;
+  }
+
+  .origin {
+    color: var(--text-soft);
+    font-size: 11px;
   }
 
   .art {

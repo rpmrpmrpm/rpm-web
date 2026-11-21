@@ -71,6 +71,14 @@ export const CANNOT_STORE = new Set(['.alac', '.ape', '.mpc']);
 export const AUDIO_EXTENSIONS = new Set(['.mp3', '.m4a', '.aac', '.flac', '.ogg', '.oga', '.opus', '.wav', '.aif', '.aiff', '.wma', '.alac', '.ape', '.wv', '.mpc']);
 export const COVER_NAMES = ['cover', 'folder', 'front', 'album'];
 
+// The name of a picture of the disc itself, as rippers and scanners write it: "cd", "cd1", "disc 1",
+// "cdart", "cd-art", "disc label", "media". Group 1 is the disc number, when there is one. The same names as
+// DiscArtFinder on the desktop.
+export const DISC_NAME = /^(?:(?:cd|disc|disk)[\s_-]*(\d{1,2})?(?:[\s_-]*(?:art|label|face|scan))?|cdart|discart|media)$/i;
+
+// Where a record's picture is: inside the files, an image beside them, picked here, or nowhere yet.
+export type PictureOrigin = 'files' | 'folder' | 'picked' | 'none';
+
 export const extensionOf = (name: string): string => {
   const dot = name.lastIndexOf('.');
   return dot > 0 ? name.slice(dot).toLowerCase() : '';
@@ -174,6 +182,9 @@ export class ImportQueue {
   rows: ImportRow[] = [];
   // Cover images that arrived with the audio, by folder.
   covers = new Map<string, File>();
+  // Pictures of the disc that arrived with the audio, by folder. A name with no number wins, then the lowest.
+  discs = new Map<string, File>();
+  private readonly discRanks = new Map<string, number>();
 
   private nextId = 1;
   private readonly listeners = new Set<() => void>();
@@ -213,6 +224,14 @@ export class ImportQueue {
       if (/\.(jpe?g|png|webp)$/i.test(file.name)) {
         const bare = file.name.replace(/\.[^.]*$/, '').toLowerCase();
         if (COVER_NAMES.includes(bare)) this.covers.set(folder, file);
+        const disc = DISC_NAME.exec(bare.trim());
+        if (disc) {
+          const rank = disc[1] ? Number(disc[1]) : 0;
+          if (rank < (this.discRanks.get(folder) ?? Infinity)) {
+            this.discs.set(folder, file);
+            this.discRanks.set(folder, rank);
+          }
+        }
         continue;
       }
       if (!AUDIO_EXTENSIONS.has(extension) || file.name.startsWith('.')) continue;
@@ -472,6 +491,8 @@ export class ImportQueue {
           ...(track.isrc ? { Isrc: track.isrc } : {}),
           ...(track.work ? { Work: track.work, MovementName: track.movementName, MovementNumber: track.movementNumber, MovementCount: track.movementCount } : {}),
           ...(track.composers ? { Composers: track.composers } : {}),
+          // The release's own flag: explicit always, Clean only where the file has none.
+          ...(track.advisory === 1 || (track.advisory === 2 && !line.row.tags.Advisory) ? { Advisory: track.advisory } : {}),
         });
         named++;
       }
