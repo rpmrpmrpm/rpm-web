@@ -7,7 +7,7 @@
   import { durationSeconds, type CloudTrack } from '../../api/wire';
   import { favorites, player, playlists } from '../../app';
   import { icons } from '../../design/icons';
-  import { hasAnother, Readings } from '../../library/generated-lists';
+  import { hasAnother, listKey, Readings } from '../../library/generated-lists';
   import { lookOf } from '../../library/list-look';
   import { foldersIn, listsIn, PlaylistGone, type CloudPlaylist, type GeneratedList } from '../../library/playlists';
   import { library, now } from '../../state.svelte';
@@ -18,8 +18,7 @@
   import DesktopGet from '../shell/DesktopGet.svelte';
   import PlaylistCover from './PlaylistCover.svelte';
   import PlaylistDetail from './PlaylistDetail.svelte';
-  import SearchBox from '../search/SearchBox.svelte';
-  import { pages, type LibraryMode } from './pages.svelte';
+  import { pages } from './pages.svelte';
   import RecordSpinner from './RecordSpinner.svelte';
 
   const VIEW_KEY = 'rpm.playlistView';
@@ -43,10 +42,6 @@
     }
   };
 
-  let { onPick }: { onPick: (mode: LibraryMode) => void } = $props();
-
-  // The row of keys at the right of the heading: the search panel's right edge.
-  let keys = $state<HTMLElement | null>(null);
   let held = $state.raw<CloudPlaylist[] | null>(null);
   let generated = $state.raw<GeneratedList[]>([]);
   let failed = $state(false);
@@ -71,7 +66,17 @@
     }
   }
 
-  onMount(read);
+  // An account with no desktop gets its generated lists from the store, which starts cutting them when they are
+  // first asked for. So a first read with none asks once more after the cut has had time to finish.
+  const ASK_AGAIN_MS = 30_000;
+
+  onMount(() => {
+    void read();
+    const again = setTimeout(async () => {
+      if (generated.length === 0) generated = await playlists.generated().catch(() => []);
+    }, ASK_AGAIN_MS);
+    return () => clearTimeout(again);
+  });
 
   const byId = $derived(new Map(library.albums.flatMap((album) => album.tracks).map((track) => [track.rpmId, track])));
   const tracksOf = (ids: readonly string[]): CloudTrack[] => ids.flatMap((id) => byId.get(id) ?? []);
@@ -83,8 +88,12 @@
     return tracksOf(readings.showing(list));
   };
   const openedGenerated = $derived(pages.playlist?.kind === 'generated' ? pages.playlist.list : null);
-  function generateNew(list: GeneratedList) {
-    readings.step(list);
+  // On the account's own lists the store cuts a new one for each press. The list on screen changes when its answer
+  // comes, or to the next slice of the run when the store cannot answer yet.
+  async function generateNew(list: GeneratedList) {
+    const reading = readings.step(list);
+    const answer = await playlists.nextReading(listKey(list), reading).catch(() => null);
+    if (answer?.trackIds.length) readings.noteFresh(list, reading, answer.trackIds);
     stepped++;
   }
   const secondsOf = (tracks: readonly CloudTrack[]) => tracks.reduce((sum, track) => sum + durationSeconds(track), 0);
@@ -312,8 +321,7 @@
         <h2 class="heading">{text('Playlists_Title')}</h2>
         <p class="pane-line">{subheading}</p>
       </div>
-      <div class="views" bind:this={keys}>
-        <SearchBox id="playlists" edge={keys} {onPick} />
+      <div class="views">
         <div class="toggle">
           <button class:on={view === 'icons'} title={text('Playlists_ViewIcons')} aria-label={text('Playlists_ViewIcons')} aria-pressed={view === 'icons'} onclick={() => setView('icons')}><i class="icon">{icons.grid}</i></button>
           <button class:on={view === 'list'} title={text('Playlists_ViewList')} aria-label={text('Playlists_ViewList')} aria-pressed={view === 'list'} onclick={() => setView('list')}><i class="icon">{icons.list}</i></button>
