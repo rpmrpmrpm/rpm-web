@@ -2,8 +2,9 @@
 // Ported from AdvisoryFill and CatalogueFill.FindAsync on the desktop, which use the same rules.
 //
 // Where the answer comes from: the rpm API's release listing carries a flag per track, which the API takes
-// from the iTunes store for a store album with the same title, artist and track count. The web app asks no
-// store itself.
+// from the iTunes store for a store album with the same title, artist and track count, or else song by song.
+// The songs the listing gives no flag are then asked about on the API's advisory route (see askStore). The web
+// app asks no store itself.
 //
 // What may change: only a song with no flag, or with Clean, and only ever to explicit. Clean is changed
 // only on a strong match (the same place on the record, both lengths known and close, and a listing with as
@@ -128,6 +129,16 @@ export const confident = (album: AlbumAsk, found: { title: string; artist: strin
 export interface Catalogue {
   searchRpm(query: ReleaseQuery, limit?: number): Promise<ReleaseResult[]>;
   detail(result: Pick<ReleaseResult, 'provider' | 'id'>): Promise<ReleaseDetail>;
+  // Whether songs are explicit, decided song by song by the API: one answer per song, in the same order, true,
+  // false or null for not known. With an album, every song of it in one request; without one, a single song.
+  // A failed call throws.
+  advisory(artist: string, album: string | null, songs: readonly AdvisoryAsk[]): Promise<(boolean | null)[]>;
+}
+
+// One song as the advisory route asks about it: its title, and its length in whole seconds (0 when not known).
+export interface AdvisoryAsk {
+  title: string;
+  seconds: number;
 }
 
 // The release a record surely is, or null when the catalogue has none it is sure of. A failed call throws: an
@@ -190,4 +201,80 @@ export function askFor(record: readonly Imported[]): AlbumAsk | null {
     trackCount: record.length,
     releaseId: ids.length === 1 ? ids[0]! : null,
   };
+}
+
+// ── song by song, for the songs the release listing gave no flag ──
+//
+// The API matches each song against the iTunes store by title, act and length, and says explicit, not explicit
+// or not known. A store song marked "cleaned" counts as explicit there: the store marks a song so only when it
+// is the edited version of an explicit song. The record is asked about first, in one request by album. Then each
+// song still unknown on its own, at most MOST_SONG_SEARCHES for a record and SONG_BREATH_MS apart, because the
+// store allows each address only about twenty requests a minute and the API asks it for every listener.
+
+export const MOST_SONG_SEARCHES = 8;
+export const SONG_BREATH_MS = 3000;
+// How many songs the API takes in one request.
+export const MOST_SONGS_ASKED = 100;
+
+// The flag a song should have from the API's song-by-song answer, or null to leave it as it is. The same rules as
+// decide: only a song with no flag, or Clean, and only to explicit. Clean changes only when the song's length is
+// known, so the API matched it by title and length both.
+export function decideBySong(song: Song, explicitInStore: boolean | null): number | null {
+  if (explicitInStore !== true || !wants(song.advisory)) return null;
+  if (song.advisory === CLEAN && !(song.seconds > 0)) return null;
+  return EXPLICIT;
+}
+
+// What the API said about a record's songs: one answer per song given, in the same order (null for not known or
+// not asked). whole is false when a request for one song failed; the answers before it are kept.
+export interface StoreAnswers {
+  explicit: (boolean | null)[];
+  whole: boolean;
+}
+
+// Asks the API about the songs of one record whose flag could change. The request for the whole record throws
+// when it fails, as every call here does. pause waits before each request for a single song.
+export async function askStore(
+  catalogue: Pick<Catalogue, 'advisory'>,
+  artist: string,
+  album: string,
+  songs: readonly (Song & { artist?: string | null })[],
+  pause: (ms: number) => Promise<void>,
+): Promise<StoreAnswers> {
+  const answers: (boolean | null)[] = songs.map(() => null);
+  const asked = songs
+    .map((_, i) => i)
+    .filter((i) => wants(songs[i]!.advisory) && titleKey(songs[i]!.title) !== '')
+    .slice(0, MOST_SONGS_ASKED);
+  if (!asked.length || !artist.trim()) return { explicit: answers, whole: true };
+
+  const wire = (song: Song): AdvisoryAsk => ({ title: (song.title ?? '').trim(), seconds: song.seconds > 0 ? Math.round(song.seconds) : 0 });
+  const byAlbum = await catalogue.advisory(artist, album, asked.map((i) => wire(songs[i]!)));
+  // One answer per song asked, in the order asked. Another count is not an answer to this question.
+  if (byAlbum.length === asked.length) asked.forEach((i, k) => (answers[i] = byAlbum[k] ?? null));
+
+  let searched = 0;
+  for (const i of asked) {
+    if (answers[i] !== null) continue;
+    if (searched === MOST_SONG_SEARCHES) break;
+    await pause(SONG_BREATH_MS);
+    searched++;
+    try {
+      const one = await catalogue.advisory(songs[i]!.artist?.trim() || artist, null, [wire(songs[i]!)]);
+      answers[i] = one.length === 1 ? (one[0] ?? null) : null;
+    } catch {
+      return { explicit: answers, whole: false };
+    }
+  }
+  return { explicit: answers, whole: true };
+}
+
+// The flags the API's song-by-song answers give one record's songs: rpmId to 1, only for the songs that change.
+export function flagsBySong(record: readonly Imported[], answers: readonly (boolean | null)[]): Map<string, number> {
+  const flags = new Map<string, number>();
+  record.forEach((one, i) => {
+    const flag = decideBySong(one.song, answers[i] ?? null);
+    if (flag !== null && flag !== one.song.advisory) flags.set(one.rpmId, flag);
+  });
+  return flags;
 }

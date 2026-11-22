@@ -7,7 +7,7 @@ import type { CloudQuota } from '../api/wire';
 import { readQuota } from '../api/wire';
 import { coverKeyForTrack, discKeyForTrack } from '../library/art-key';
 import type { Catalogue, Imported } from './explicit-fill';
-import { askFor, byRecord, findRelease, flagsFor } from './explicit-fill';
+import { askFor, askStore, byRecord, findRelease, flagsBySong, flagsFor, wants } from './explicit-fill';
 import type { ImportMedia } from './media';
 import { relativePath } from './naming';
 import type { ImportQueue, ImportRow, PictureOrigin } from './queue';
@@ -169,6 +169,9 @@ export class Importer {
   // The look-up of explicit flags that follows the last run, so a test or a caller can wait for it. It gives
   // the number of songs it flagged.
   flagging: Promise<number> = Promise.resolve(0);
+
+  // The wait before each of the explicit look-up's requests for a single song. A test makes it instant.
+  explicitPause: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   private note(row: ImportRow, state: ImportRow['state'], note: string | null = null) {
     row.state = state;
@@ -405,8 +408,10 @@ export class Importer {
   }
 
   // Looks up the explicit flag of the records this run uploaded, and writes the flags found onto their
-  // catalogue rows (see explicit-fill.ts). One record at a time, two requests at most each. A call that fails
-  // ends the pass: the next records would meet the same silence.
+  // catalogue rows (see explicit-fill.ts). One record at a time: the release (two requests at most), then the
+  // songs it gave no flag, song by song (one request for the record, and a few for single songs a few seconds
+  // apart). A call that fails ends the pass after what arrived is written: the next records would meet the same
+  // silence.
   private async flagExplicit(imported: readonly Imported[]): Promise<number> {
     const catalogue = this.explicitCatalogue;
     if (!catalogue || !imported.length) return 0;
@@ -420,15 +425,29 @@ export class Importer {
       } catch {
         break;
       }
-      if (!release) continue;
-      const flags = flagsFor(record, release);
-      if (!flags.size) continue;
-      try {
-        await this.post('cloud/catalog/tags', { items: [...flags].map(([rpmId, advisory]) => ({ rpmId, tags: { advisory } })) });
-        flagged += flags.size;
-      } catch {
-        // Best effort. The track stays as its file described it.
+      const flags = release ? flagsFor(record, release) : new Map<string, number>();
+
+      let reached = true;
+      const open = record.filter((one) => !flags.has(one.rpmId) && wants(one.song.advisory));
+      if (open.length) {
+        try {
+          const store = await askStore(catalogue, ask.artist, ask.title, open.map((one) => ({ ...one.song, artist: one.artist })), this.explicitPause);
+          for (const [rpmId, advisory] of flagsBySong(open, store.explicit)) flags.set(rpmId, advisory);
+          reached = store.whole;
+        } catch {
+          reached = false;
+        }
       }
+
+      if (flags.size) {
+        try {
+          await this.post('cloud/catalog/tags', { items: [...flags].map(([rpmId, advisory]) => ({ rpmId, tags: { advisory } })) });
+          flagged += flags.size;
+        } catch {
+          // Best effort. The track stays as its file described it.
+        }
+      }
+      if (!reached) break;
     }
     return flagged;
   }

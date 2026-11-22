@@ -583,6 +583,19 @@ export class ReleaseLookup {
     return readRpmRelease(await this.api.json(`metadata/release/${encodeURIComponent(result.id)}`, (raw) => raw as CatalogDetail));
   }
 
+  // Whether songs are explicit (metadata/advisory): one answer per song, in the same order, true, false or null
+  // for not known. With an album, every song of it in one request; without one, a single song.
+  async advisory(artist: string, album: string | null, songs: readonly { title: string; seconds: number }[]): Promise<(boolean | null)[]> {
+    const words = new URLSearchParams({ artist });
+    if (album) words.set('album', album);
+    for (const song of songs) {
+      words.append('title', song.title);
+      words.append('seconds', String(Math.max(0, Math.round(song.seconds))));
+    }
+    const answer = await this.api.json(`metadata/advisory?${words}`, (raw) => raw as { songs?: { explicit?: boolean | null }[] });
+    return (answer.songs ?? []).map((song) => (typeof song.explicit === 'boolean' ? song.explicit : null));
+  }
+
   // The address of a release's front cover, for a list row or for the record.
   async coverOf(result: Pick<ReleaseResult, 'provider' | 'id' | 'coverUrl'>, size: number): Promise<string | null> {
     if (result.coverUrl) return result.coverUrl;
