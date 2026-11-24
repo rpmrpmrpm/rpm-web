@@ -130,15 +130,20 @@
 
   const sendCrashes = crashConsent();
 
-  // The Stripe portal opens in this tab. Only a failure, or an account with no subscription, is said here.
+  // The Stripe portal opens in this tab. Only a failure, an account with no subscription, or a subscription
+  // managed in a store is said here.
   let managing = $state(false);
-  let manageNote = $state<'' | 'Supporter_NoSubscription' | 'Supporter_CheckoutFailed'>('');
+  let manageNote = $state<
+    '' | 'Supporter_NoSubscription' | 'Supporter_ManageInAppStore' | 'Supporter_ManageInGooglePlay' | 'Supporter_CheckoutFailed'
+  >('');
 
   async function manage() {
     managing = true;
     manageNote = '';
     const outcome = await session.manageSubscription();
     if (outcome === 'none') manageNote = 'Supporter_NoSubscription';
+    else if (outcome === 'apple') manageNote = 'Supporter_ManageInAppStore';
+    else if (outcome === 'google') manageNote = 'Supporter_ManageInGooglePlay';
     else if (outcome === 'failed') manageNote = 'Supporter_CheckoutFailed';
     managing = false;
   }

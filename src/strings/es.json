@@ -900,6 +900,8 @@
 "Stats_StationsOne": "1 emisora",
 "Supporter_CheckoutFailed": "Los pagos no están disponibles en este momento. Inténtalo de nuevo más tarde.",
 "Supporter_Manage": "Gestionar suscripción",
+"Supporter_ManageInAppStore": "Gestiona tu suscripción en la App Store.",
+"Supporter_ManageInGooglePlay": "Gestiona tu suscripción en Google Play.",
 "Supporter_NoSubscription": "Esta cuenta no tiene suscripción.",
 "Supporters_Backdrop": "Este fondo es solo para los colaboradores de rpm. ¿Te gusta? ¡Plantéate apoyar rpm!",
 "Tag_Clear": "<Borrar>",

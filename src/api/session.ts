@@ -257,20 +257,25 @@ export class Session implements TokenSource {
   }
 
   // Sends the browser to the Stripe portal, where a supporter cancels or changes the card. 'none' is an
-  // account that has never paid through Stripe, which is an answer and not a failure.
-  async manageSubscription(): Promise<'opened' | 'none' | 'failed'> {
+  // account that has never paid through Stripe, which is an answer and not a failure. 'apple' and 'google'
+  // are an account that pays through the App Store or Google Play, where the subscription is managed.
+  async manageSubscription(): Promise<'opened' | 'none' | 'apple' | 'google' | 'failed'> {
     const url = await this.paymentPage('supporter/manage');
-    if (url === 'none' || url === 'failed') return url;
+    if (url === 'none' || url === 'apple' || url === 'google' || url === 'failed') return url;
     this.environment.go(url);
     return 'opened';
   }
 
-  private async paymentPage(path: string): Promise<string | 'none' | 'failed'> {
+  private async paymentPage(path: string): Promise<string | 'none' | 'apple' | 'google' | 'failed'> {
     try {
       const token = await this.accessToken();
       if (!token) return 'failed';
       const response = await this.post(path, {}, { Authorization: `Bearer ${token}` });
-      if (response.status === 404) return 'none';
+      // A 404 is no Stripe payments; it names the store when a store subscription pays.
+      if (response.status === 404) {
+        const store = await response.json().then((body) => body?.store, () => undefined);
+        return store === 'apple' || store === 'google' ? store : 'none';
+      }
       if (!response.ok) return 'failed';
       const url = (await response.json()).url;
       return typeof url === 'string' && url.startsWith('https://') ? url : 'failed';

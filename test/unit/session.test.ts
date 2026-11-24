@@ -361,6 +361,25 @@ describe('paying for supporting rpm', () => {
     expect(go).not.toHaveBeenCalled();
   });
 
+  it('names the store when the account pays through one', async () => {
+    const { session, go } = make(paying(json(503), json(404, { error: 'This account pays through a store.', store: 'apple' })));
+    await session.restore();
+    expect(await session.manageSubscription()).toBe('apple');
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('names Google Play the same way', async () => {
+    const { session } = make(paying(json(503), json(404, { error: 'x', store: 'google' })));
+    await session.restore();
+    expect(await session.manageSubscription()).toBe('google');
+  });
+
+  it('takes a store it does not know as no subscription', async () => {
+    const { session } = make(paying(json(503), json(404, { error: 'x', store: 'stripe' })));
+    await session.restore();
+    expect(await session.manageSubscription()).toBe('none');
+  });
+
   it('says the portal failed when the service fails', async () => {
     const { session, go } = make(paying(json(503), json(503)));
     await session.restore();

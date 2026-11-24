@@ -900,6 +900,8 @@
 "Stats_StationsOne": "1 station",
 "Supporter_CheckoutFailed": "Payments are not available right now. Please try again later.",
 "Supporter_Manage": "Manage subscription",
+"Supporter_ManageInAppStore": "Manage your subscription in the App Store.",
+"Supporter_ManageInGooglePlay": "Manage your subscription in Google Play.",
 "Supporter_NoSubscription": "This account has no subscription.",
 "Supporters_Backdrop": "This backdrop is just for rpm supporters. Fancy it? Please consider supporting rpm!",
 "Tag_Clear": "<Clear>",

@@ -900,6 +900,8 @@
 "Stats_StationsOne": "1 Sender",
 "Supporter_CheckoutFailed": "Zahlungen sind gerade nicht möglich. Bitte versuch es später noch mal.",
 "Supporter_Manage": "Abo verwalten",
+"Supporter_ManageInAppStore": "Verwalte dein Abo im App Store.",
+"Supporter_ManageInGooglePlay": "Verwalte dein Abo in Google Play.",
 "Supporter_NoSubscription": "Dieses Konto hat kein Abo.",
 "Supporters_Backdrop": "Dieser Hintergrund ist nur für Unterstützer von rpm. Gefällt er dir? Überleg doch, rpm zu unterstützen!",
 "Tag_Clear": "<Löschen>",
