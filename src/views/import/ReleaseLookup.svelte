@@ -4,7 +4,7 @@
 
   import { coverSearch, importQueue, releaseLookup, session } from '../../app';
   import type { FillLine, ImportQueue, ImportRow } from '../../import/queue';
-  import { canSearch, fitOf, GOOD_MATCH, orderResults, type ReleaseDetail, type ReleaseMedia, type ReleaseQuery, type ReleaseResult, type SourceAnswer } from '../../import/release';
+  import { canSearch, fitOf, GOOD_MATCH, mergeResults, orderResults, type ReleaseDetail, type ReleaseMedia, type ReleaseQuery, type ReleaseResult, type SourceAnswer } from '../../import/release';
   import { icons } from '../../design/icons';
   import { text } from '../../strings/loc';
   import Window from './Window.svelte';
@@ -72,7 +72,7 @@
       const found = await find();
       if (mine !== run) return;
       sources[index] = { ...sources[index]!, state: found === null ? 'unavailable' : found.length ? 'found' : 'none', found: found?.length ?? 0 };
-      if (found) results = orderResults([...results, ...found], query);
+      if (found) results = orderResults(mergeResults(results, found), query);
     } catch {
       if (mine === run) sources[index] = { ...sources[index]!, state: 'failed' };
     }

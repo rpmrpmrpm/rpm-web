@@ -2,7 +2,8 @@
 // rules for what earns a line are the desktop's: a fact that is not known gets no line, and an answer nobody
 // gave is not the same as nothing to say.
 
-import { ApiError, type Api } from '../api/http';
+import { Answers } from '../api/answers';
+import type { Api } from '../api/http';
 import type { CloudTrack } from '../api/wire';
 import type { Article } from './articles';
 
@@ -129,43 +130,28 @@ export function askAbout(track: CloudTrack): string | null {
   return named || null;
 }
 
-// Part of an answer is still an answer, and a question still being asked is not a failure.
-const STILL_ASKING = 503;
-const TRIES = 4;
-const RETRY_MS = 3000;
-
 export class Dossiers {
-  private readonly held = new Map<string, Promise<Dossier>>();
+  private readonly answers = new Answers<Dossier>();
 
   constructor(
-    private readonly api: Pick<Api, 'json'>,
+    private readonly api: Pick<Api, 'reply'>,
     private readonly languages: () => string,
-    private readonly wait: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
   ) {}
 
-  private async ask(address: string): Promise<Dossier> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await this.api.json(address, (raw) => {
-          const said = raw as Partial<Dossier>;
-          return { artist: said.artist ?? null, album: said.album ?? null, artistArticle: said.artistArticle ?? null, albumArticle: said.albumArticle ?? null };
-        });
-      } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== STILL_ASKING || attempt >= TRIES) throw error;
-        await this.wait(RETRY_MS);
-      }
-    }
-  }
-
-  // A failure throws, for the pane to say nothing rather than "nothing is known", and is asked again next time.
+  // A failure throws, for the pane to say nothing rather than "nothing is known", and is asked again next time. A
+  // partial answer is given at once; the whole one its re-ask brings is told to the listeners (see Answers).
   of(artist: string, album: string | null, tracks: number): Promise<Dossier> {
     const address = `metadata/dossier?artist=${encodeURIComponent(artist)}&album=${encodeURIComponent(album ?? '')}&tracks=${tracks}&languages=${encodeURIComponent(this.languages())}`;
-    let asked = this.held.get(address);
-    if (!asked) {
-      asked = this.ask(address);
-      asked.catch(() => this.held.delete(address));
-      this.held.set(address, asked);
-    }
-    return asked;
+    return this.answers.get(address, () =>
+      this.api.reply(address, (raw) => {
+        const said = raw as Partial<Dossier>;
+        return { artist: said.artist ?? null, album: said.album ?? null, artistArticle: said.artistArticle ?? null, albumArticle: said.albumArticle ?? null };
+      }),
+    );
+  }
+
+  // Called with the address of each record whose whole answer arrived after a partial one. Returns the way to stop.
+  listen(listener: (key: string) => void): () => void {
+    return this.answers.listen(listener);
   }
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../src/api/http';
+import { replying, settled, waiting, whole } from './replies';
 import type { CloudTrack } from '../../src/api/wire';
 import { activeOf, capitalised, EncyclopediaCards, lifeOf, siteName, type ConductorCard, type LabelCard } from '../../src/library/cards';
 import { albumParts, creditsOf, partOf, RemoteTags } from '../../src/library/credits';
@@ -31,22 +32,39 @@ describe('the conductor and the label', () => {
 
   it('asks once per name, and asks again after a failure', async () => {
     let fail = true;
-    const json = vi.fn(async (address: string, read: (raw: unknown) => unknown) => {
+    const reply = vi.fn(async (address: string, read: (raw: unknown) => unknown) => {
       if (fail) throw new ApiError(502, 'down');
-      return read({ conductor: { ...conductor('1927', '2013'), name: address } });
+      return whole(read({ conductor: { ...conductor('1927', '2013'), name: address } }));
     });
-    const cards = new EncyclopediaCards({ json } as never, () => 'fr,en');
+    const cards = new EncyclopediaCards({ reply } as never, () => 'fr,en');
     await expect(cards.conductor('Sir Colin Davis')).rejects.toThrow();
     fail = false;
     const found = await cards.conductor(' Sir Colin Davis ');
     expect(found?.name).toBe('metadata/conductor?name=Sir%20Colin%20Davis&languages=fr%2Cen');
     await cards.conductor('Sir Colin Davis');
-    expect(json).toHaveBeenCalledTimes(2);
+    expect(reply).toHaveBeenCalledTimes(2);
   });
 
   it('says nobody where the API found nobody', async () => {
-    const cards = new EncyclopediaCards({ json: async (_: string, read: (raw: unknown) => unknown) => read({ label: null }) } as never, () => 'en');
+    const cards = new EncyclopediaCards({ reply: replying(() => ({ label: null })) } as never, () => 'en');
     expect(await cards.label('Nobody Records')).toBeNull();
+  });
+
+  // "Nobody" in a partial answer is not an answer yet: the card comes with the re-ask.
+  it('keeps the whole answer a re-ask brings after a partial one, and tells the listeners', async () => {
+    const first = waiting<LabelCard | null>(null);
+    const reply = vi.fn(async () => first.reply);
+    const cards = new EncyclopediaCards({ reply } as never, () => 'en');
+    const told: string[] = [];
+    cards.listen((key) => told.push(key));
+
+    expect(await cards.label('Blue Note')).toBeNull();
+    first.settle(whole({ ...label('1939', null), name: 'Blue Note' }));
+    await settled();
+
+    expect((await cards.label('Blue Note'))?.name).toBe('Blue Note');
+    expect(reply).toHaveBeenCalledTimes(1);
+    expect(told).toEqual(['metadata/label?name=Blue%20Note&languages=en']);
   });
 });
 

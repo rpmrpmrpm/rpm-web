@@ -2,6 +2,7 @@
 // album's, as the desktop's EncyclopediaLookup finds them. The API runs that lookup, because the page's content
 // policy does not reach Wikidata.
 
+import { Answers } from '../api/answers';
 import type { Api } from '../api/http';
 import type { Article } from './articles';
 
@@ -87,24 +88,19 @@ export function activeOf(card: LabelCard): { key: string; values: string[] } | n
 }
 
 export class EncyclopediaCards {
-  private readonly held = new Map<string, Promise<unknown>>();
+  private readonly answers = new Answers<unknown>();
 
   constructor(
-    private readonly api: Pick<Api, 'json'>,
+    private readonly api: Pick<Api, 'reply'>,
     private readonly languages: () => string,
   ) {}
 
   // One question per name and language for the visit: an opera credits its conductor on every track. A failure
-  // throws, for the pane to show no card rather than "nobody", and is asked again next time.
+  // throws, for the pane to show no card rather than "nobody", and is asked again next time. A partial answer is
+  // given at once; the whole one its re-ask brings is told to the listeners (see Answers).
   private ask<T>(route: string, name: string, read: (raw: unknown) => T): Promise<T> {
     const address = `metadata/${route}?name=${encodeURIComponent(name.trim())}&languages=${encodeURIComponent(this.languages())}`;
-    let asked = this.held.get(address) as Promise<T> | undefined;
-    if (!asked) {
-      asked = this.api.json(address, read);
-      asked.catch(() => this.held.delete(address));
-      this.held.set(address, asked);
-    }
-    return asked;
+    return this.answers.get(address, () => this.api.reply<unknown>(address, read)) as Promise<T>;
   }
 
   // The conductor a credit names, or null where nobody who conducts goes by that name.
@@ -115,5 +111,10 @@ export class EncyclopediaCards {
   // The record label a tag names, or null where no label goes by that name.
   label(tag: string): Promise<LabelCard | null> {
     return this.ask('label', tag, (raw) => (raw as { label?: LabelCard | null }).label ?? null);
+  }
+
+  // Called with the address of each name whose whole answer arrived after a partial one. Returns the way to stop.
+  listen(listener: (key: string) => void): () => void {
+    return this.answers.listen(listener);
   }
 }

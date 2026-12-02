@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../src/api/http';
+import { partial, replying, settled, waiting, whole } from './replies';
 import type { CloudTrack } from '../../src/api/wire';
 import { albumFacts, artistFacts, askAbout, Dossiers, elsewhere, hasMore, lead, lifespan, type Dossier } from '../../src/library/dossier';
 
@@ -101,44 +102,52 @@ describe('who a record is about', () => {
 
 describe('asking about a record', () => {
   const said = { artist: { name: 'a' }, album: null };
+  const dossier = (name: string) => ({ artist: { name }, album: null, artistArticle: null, albumArticle: null });
 
   it('asks once, and reads a missing half as nothing', async () => {
-    const json = vi.fn(async (_address: string, read: (raw: unknown) => unknown) => read(said));
-    const book = new Dossiers({ json: json as never }, () => 'nl,en');
+    const reply = replying(() => said);
+    const book = new Dossiers({ reply: reply as never }, () => 'nl,en');
     const one = await book.of('A & B', 'C', 12);
     await book.of('A & B', 'C', 12);
-    expect(json).toHaveBeenCalledTimes(1);
-    expect(json.mock.calls[0]![0]).toBe('metadata/dossier?artist=A%20%26%20B&album=C&tracks=12&languages=nl%2Cen');
+    expect(reply).toHaveBeenCalledTimes(1);
+    expect(reply.mock.calls[0]![0]).toBe('metadata/dossier?artist=A%20%26%20B&album=C&tracks=12&languages=nl%2Cen');
     expect(one).toEqual({ artist: { name: 'a' }, album: null, artistArticle: null, albumArticle: null });
   });
 
-  it('waits while the catalogues are still being asked', async () => {
-    let tries = 0;
-    const json = vi.fn(async (_address: string, read: (raw: unknown) => unknown) => {
-      if (++tries < 3) throw new ApiError(503, 'still asking');
-      return read(said);
-    });
-    const wait = vi.fn(async () => {});
-    expect((await new Dossiers({ json: json as never }, () => 'en', wait).of('a', null, 0)).artist?.name).toBe('a');
-    expect(wait).toHaveBeenCalledTimes(2);
+  it('shows a partial answer, keeps the whole one its re-ask brings, and tells the listeners', async () => {
+    const first = waiting(dossier('part'));
+    const reply = vi.fn(async (_address: string) => first.reply);
+    const book = new Dossiers({ reply: reply as never }, () => 'en');
+    const told: string[] = [];
+    book.listen((key) => told.push(key));
+
+    expect((await book.of('a', null, 0)).artist?.name).toBe('part');
+    // Asked again while the re-ask runs: the part, without a request.
+    expect((await book.of('a', null, 0)).artist?.name).toBe('part');
+    first.settle(whole(dossier('whole')));
+    await settled();
+
+    expect((await book.of('a', null, 0)).artist?.name).toBe('whole');
+    expect(reply).toHaveBeenCalledTimes(1);
+    expect(told).toEqual([reply.mock.calls[0]![0]]);
   });
 
-  it('gives up in the end, and asks again next time', async () => {
-    const json = vi.fn(async () => {
+  it('keeps nothing from an answer that is still partial after its re-ask', async () => {
+    const reply = vi.fn(async () => partial(dossier('part'), { value: dossier('part'), whole: false, later: null }));
+    const book = new Dossiers({ reply: reply as never }, () => 'en');
+    await book.of('a', null, 0);
+    await settled();
+    await book.of('a', null, 0);
+    expect(reply).toHaveBeenCalledTimes(2);
+  });
+
+  it('throws a failure, and asks again next time', async () => {
+    const reply = vi.fn(async () => {
       throw new ApiError(503, 'still asking');
     });
-    const book = new Dossiers({ json: json as never }, () => 'en', async () => {});
+    const book = new Dossiers({ reply: reply as never }, () => 'en');
     await expect(book.of('a', null, 0)).rejects.toThrow();
-    expect(json).toHaveBeenCalledTimes(4);
     await expect(book.of('a', null, 0)).rejects.toThrow();
-    expect(json).toHaveBeenCalledTimes(8);
-  });
-
-  it('does not wait out any other failure', async () => {
-    const json = vi.fn(async () => {
-      throw new ApiError(502, 'no');
-    });
-    await expect(new Dossiers({ json: json as never }, () => 'en', async () => {}).of('a', null, 0)).rejects.toThrow();
-    expect(json).toHaveBeenCalledTimes(1);
+    expect(reply).toHaveBeenCalledTimes(2);
   });
 });

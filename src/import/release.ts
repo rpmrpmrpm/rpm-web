@@ -2,7 +2,8 @@
 // RpmMetadataProvider. Everything goes through rpm's API with the signed-in token: the rpm database
 // answers any account, and Discogs answers on the account's own connection.
 
-import { ApiError, type Api } from '../api/http';
+import { ApiError, lastOf, type Api } from '../api/http';
+import type { Advisory } from './explicit-fill';
 
 export type ReleaseMedia = 'any' | 'cd' | 'vinyl' | 'cassette' | 'digital';
 
@@ -92,6 +93,14 @@ function mediaMatches(media: ReleaseMedia, format: string | null): boolean {
   if (media === 'cd') return /\bcd\b/.test(text);
   if (media === 'cassette') return /cassette/.test(text);
   return /digital|file/.test(text);
+}
+
+// The results shown, with those of one more answer. A result already shown (the same source and id) is replaced by the
+// newer one in its place, so no result is listed twice.
+export function mergeResults(shown: readonly ReleaseResult[], found: readonly ReleaseResult[]): ReleaseResult[] {
+  const byId = new Map<string, ReleaseResult>();
+  for (const result of [...shown, ...found]) byId.set(`${result.provider}/${result.id}`, result);
+  return [...byId.values()];
 }
 
 export function orderResults(results: readonly ReleaseResult[], query: Pick<ReleaseQuery, 'media'>): ReleaseResult[] {
@@ -550,7 +559,7 @@ const searchAddress = (query: ReleaseQuery, media: ReleaseMedia, limit: number) 
 export const canSearch = (query: ReleaseQuery): boolean => !!(query.album.trim() || query.artist.trim() || query.catalogNumber.trim() || query.barcode.trim());
 
 export class ReleaseLookup {
-  constructor(private readonly api: Pick<Api, 'json'>) {}
+  constructor(private readonly api: Pick<Api, 'json' | 'reply'>) {}
 
   // Asking for one medium and getting none is not a real answer: a CD listing of the same master still
   // names the tracks. So the search widens, but only when the narrow one answered with nothing.
@@ -583,24 +592,27 @@ export class ReleaseLookup {
     return readRpmRelease(await this.api.json(`metadata/release/${encodeURIComponent(result.id)}`, (raw) => raw as CatalogDetail));
   }
 
-  // Whether songs are explicit (metadata/advisory): one answer per song, in the same order, true, false or null
-  // for not known. With an album, every song of it in one request; without one, a single song.
-  async advisory(artist: string, album: string | null, songs: readonly { title: string; seconds: number }[]): Promise<(boolean | null)[]> {
+  // Whether songs are explicit (metadata/advisory). With an album, every song of it in one request; without one, a
+  // single song. A partial answer is waited out once (its re-ask): this runs after an import, and nothing waits on it.
+  async advisory(artist: string, album: string | null, songs: readonly { title: string; seconds: number }[]): Promise<Advisory> {
     const words = new URLSearchParams({ artist });
     if (album) words.set('album', album);
     for (const song of songs) {
       words.append('title', song.title);
       words.append('seconds', String(Math.max(0, Math.round(song.seconds))));
     }
-    const answer = await this.api.json(`metadata/advisory?${words}`, (raw) => raw as { songs?: { explicit?: boolean | null }[] });
-    return (answer.songs ?? []).map((song) => (typeof song.explicit === 'boolean' ? song.explicit : null));
+    const last = await lastOf(await this.api.reply(`metadata/advisory?${words}`, (raw) => raw as { songs?: { explicit?: boolean | null }[] }));
+    return { explicit: (last.value.songs ?? []).map((song) => (typeof song.explicit === 'boolean' ? song.explicit : null)), whole: last.whole };
   }
 
-  // The address of a release's front cover, for a list row or for the record.
+  // The address of a release's front cover, for a list row or for the record. A partial answer is waited out once
+  // (its re-ask). No cover in an answer that is still partial is not "no cover", so it throws.
   async coverOf(result: Pick<ReleaseResult, 'provider' | 'id' | 'coverUrl'>, size: number): Promise<string | null> {
     if (result.coverUrl) return result.coverUrl;
     if (result.provider !== 'rpm') return null;
-    const answer = await this.api.json(`metadata/release/${encodeURIComponent(result.id)}/cover?size=${size}`, (raw) => raw as { url?: string | null });
-    return blank(answer.url);
+    const last = await lastOf(await this.api.reply(`metadata/release/${encodeURIComponent(result.id)}/cover?size=${size}`, (raw) => raw as { url?: string | null }));
+    const url = blank(last.value.url);
+    if (url || last.whole) return url;
+    throw new Error('The cover of this release was still being looked up.');
   }
 }

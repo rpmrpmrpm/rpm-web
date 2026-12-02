@@ -2,6 +2,7 @@
 // user's own files are never changed. These are the workbench's rules. The ticks are the selection, and
 // arranging and numbering are two different acts.
 
+import { withoutRpmIds } from '../api/entry-ids';
 import { cueAudioName, isAlbumFile } from './album-file';
 import { parseFilename } from './filename-tags';
 import type { ReleaseDetail, ReleaseTrack, TrackPlace } from './release';
@@ -516,7 +517,9 @@ export class ImportQueue {
           ...(detail.artistId ? { MusicBrainzReleaseArtistId: detail.artistId } : {}),
         });
       }
-      if (Object.keys(fields).length) line.row.tags = { ...line.row.tags, ...fields };
+      // An rpm id from the release is no MusicBrainz id: the file's own id, if it has one, stays.
+      const written = withoutRpmIds(fields);
+      if (Object.keys(written).length) line.row.tags = { ...line.row.tags, ...written };
     }
     this.changed();
     return named;

@@ -10,6 +10,7 @@
 // An album's pictures and its mark are stored under keys made from its names, so they are carried across
 // when a rename gives the record a new key.
 
+import { withoutRpmIds } from '../api/entry-ids';
 import type { Api } from '../api/http';
 import type { CloudTrack } from '../api/wire';
 import { base64, normalizeMime, type Transfers } from '../import/importer';
@@ -94,7 +95,9 @@ export interface PushItem {
 
 // What changes on the row, or null when nothing does. A row's tags always carry the favourite mark (the store
 // writes it with every set of tags), so the mark as it stands is sent with them, or the edit would take it off.
-export function pushFor(track: CloudTrack, tags: TagSet, mark: Mark): PushItem | null {
+export function pushFor(track: CloudTrack, given: TagSet, mark: Mark): PushItem | null {
+  // An rpm id in a MusicBrainz field is no id: a MusicBrainz id it replaces is cleared.
+  const tags = withoutRpmIds(given);
   const item: PushItem = { rpmId: track.rpmId };
   for (const [key, prop] of NAME_FIELDS) {
     const value = tags[key];
@@ -128,7 +131,9 @@ export type PictureChange = Picture | 'remove' | undefined;
 // (see emptied), not left out. A field the window did not change keeps what the sidecar holds now, so a window
 // that showed an older reading, or never read the field at all, cannot undo a change made somewhere else
 // since. What is not a tag stays: the path, the id, what the audio is, the favourite mark.
-export function mergeSidecar(sidecar: TagSet, before: TagSet, after: TagSet, cover: PictureChange): TagSet {
+export function mergeSidecar(sidecar: TagSet, before: TagSet, given: TagSet, cover: PictureChange): TagSet {
+  // An rpm id in a MusicBrainz field is no id: a MusicBrainz id it replaces is emptied.
+  const after = withoutRpmIds(given);
   const merged: TagSet = { ...sidecar };
   for (const key of EDITABLE_KEYS) {
     if (same(before[key], after[key])) continue;

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../src/api/http';
+import { partial, settled, waiting, whole } from './replies';
 import type { CloudTrack } from '../../src/api/wire';
 import { Lyrics } from '../../src/lyrics/lookup';
 import { isRest, partAt, REST_SECONDS, scoreOf, sectionAt } from '../../src/lyrics/score';
@@ -176,14 +177,15 @@ describe('where the words come from', () => {
 
   // The store's chosen sheet, then the API's list of LRCLIB's sheets.
   const fake = (chosen: () => string | null, sheets: () => string[]) => ({
-    json: vi.fn(async (path: string, read: (raw: unknown) => unknown) => (path.startsWith('metadata/lyrics') ? read({ sheets: sheets() }) : read({ lrc: chosen() }))),
+    json: vi.fn(async (_path: string, read: (raw: unknown) => unknown) => read({ lrc: chosen() })),
+    reply: vi.fn(async (_path: string, read: (raw: unknown) => unknown) => whole(read({ sheets: sheets() }))),
     call: vi.fn(async () => new Response()),
   });
 
   it('asks about the record, with its length', async () => {
     const api = fake(() => null, () => ['[00:01.00]one']);
     await new Lyrics(api as never).of(track());
-    const asked = new URL(`https://x/${api.json.mock.calls[1]![0]}`).searchParams;
+    const asked = new URL(`https://x/${api.reply.mock.calls[0]![0]}`).searchParams;
     expect([asked.get('title'), asked.get('artist'), asked.get('album'), asked.get('seconds')]).toEqual(['I Try', 'Macy Gray', 'On How Life Is', '239']);
   });
 
@@ -197,6 +199,7 @@ describe('where the words come from', () => {
     const sheet = await new Lyrics(api as never).of(track({ title: '  ' }));
     expect(isSynced(sheet)).toBe(false);
     expect(api.json).not.toHaveBeenCalled();
+    expect(api.reply).not.toHaveBeenCalled();
   });
 
   it('puts the owner\'s chosen sheet before LRCLIB', async () => {
@@ -204,6 +207,7 @@ describe('where the words come from', () => {
     const sheet = await new Lyrics(api as never).of(track());
     expect(sheet.lines[0]!.text).toBe('mine');
     expect(api.json).toHaveBeenCalledTimes(1);
+    expect(api.reply).not.toHaveBeenCalled();
   });
 
   it('goes to LRCLIB when the owner chose none', async () => {
@@ -216,7 +220,37 @@ describe('where the words come from', () => {
     const lyrics = new Lyrics(api as never);
     await lyrics.of(track());
     await lyrics.of(track());
-    expect(api.json).toHaveBeenCalledTimes(2);
+    expect(api.json).toHaveBeenCalledTimes(1);
+    expect(api.reply).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the words of a partial answer, keeps the whole one its re-ask brings, and tells the listeners', async () => {
+    const api = fake(() => null, () => []);
+    const first = waiting(['[00:01.00]part'].map(parseSheet));
+    api.reply.mockImplementationOnce(async () => first.reply as never);
+    const lyrics = new Lyrics(api as never);
+    const told: string[] = [];
+    lyrics.listen((key) => told.push(key));
+
+    expect((await lyrics.of(track())).lines[0]!.text).toBe('part');
+    first.settle(whole(['[00:01.00]whole'].map(parseSheet)));
+    await settled();
+
+    expect((await lyrics.of(track())).lines[0]!.text).toBe('whole');
+    expect(api.reply).toHaveBeenCalledTimes(1);
+    expect(told).toEqual([track().rpmId]);
+  });
+
+  it('keeps no words from an answer that is still partial after its re-ask', async () => {
+    const api = fake(() => null, () => ['[00:01.00]whole']);
+    const part = ['[00:01.00]part'].map(parseSheet);
+    api.reply.mockImplementationOnce(async () => partial(part, { value: part, whole: false, later: null }) as never);
+    const lyrics = new Lyrics(api as never);
+
+    expect((await lyrics.of(track())).lines[0]!.text).toBe('part');
+    await settled();
+    expect((await lyrics.of(track())).lines[0]!.text).toBe('whole');
+    expect(api.reply).toHaveBeenCalledTimes(2);
   });
 
   it('shows no words when nobody answered, and asks again next time', async () => {

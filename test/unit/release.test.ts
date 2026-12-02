@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ApiError } from '../../src/api/http';
+import { ApiError, type Reply } from '../../src/api/http';
+import { partial, whole } from './replies';
 import { CoverSearch } from '../../src/import/cover-search';
 import { discOfFolder, ImportQueue } from '../../src/import/queue';
 import {
@@ -12,6 +13,7 @@ import {
   foldRpmSearch,
   matchTracks,
   measureMatch,
+  mergeResults,
   orderResults,
   readDiscogsRelease,
   readDiscogsSearch,
@@ -283,7 +285,12 @@ describe('which row each file is', () => {
 });
 
 describe('asking the sources', () => {
-  const api = (json: (path: string) => unknown) => ({ json: vi.fn(async (path: string, read: (raw: unknown) => unknown) => read(json(path))) as never });
+  const api = (json: (path: string) => unknown) => ({
+    json: vi.fn(async (path: string, read: (raw: unknown) => unknown) => read(json(path))) as never,
+    reply: vi.fn(async (path: string, read: (raw: unknown) => unknown) => whole(read(json(path)))) as never,
+  });
+  // The cover route's answer is read as it comes, so a fake reply can give it already read.
+  const replying = (reply: Reply<unknown>) => new ReleaseLookup({ reply: async () => reply } as never);
 
   it('needs something to search on', () => {
     expect(canSearch({ ...query, album: '', artist: '' })).toBe(false);
@@ -325,6 +332,25 @@ describe('asking the sources', () => {
     expect(await lookup.coverOf({ provider: 'discogs', id: '1', coverUrl: 'https://i.discogs.com/a.jpg' }, 250)).toBe('https://i.discogs.com/a.jpg');
     expect(await lookup.coverOf({ provider: 'rpm', id: 'a', coverUrl: null }, 250)).toBe('http://coverartarchive.org/a.jpg');
     expect(await lookup.coverOf({ provider: 'discogs', id: '1', coverUrl: null }, 250)).toBeNull();
+  });
+
+  it('waits out the re-ask of a partial answer for a cover', async () => {
+    const lookup = replying(partial<{ url: string | null }>({ url: null }, whole({ url: 'https://ia/whole.jpg' })));
+    expect(await lookup.coverOf({ provider: 'rpm', id: 'a', coverUrl: null }, 250)).toBe('https://ia/whole.jpg');
+  });
+
+  it('does not take no cover in an answer that is still partial for "no cover"', async () => {
+    const still = { value: { url: null as string | null }, whole: false, later: null };
+    await expect(replying(partial<{ url: string | null }>({ url: null }, still)).coverOf({ provider: 'rpm', id: 'a', coverUrl: null }, 250)).rejects.toThrow();
+    const named = { value: { url: 'https://ia/part.jpg' as string | null }, whole: false, later: null };
+    expect(await replying(partial<{ url: string | null }>({ url: null }, named)).coverOf({ provider: 'rpm', id: 'a', coverUrl: null }, 250)).toBe('https://ia/part.jpg');
+  });
+
+  it('lists a result once when a second answer names it again', () => {
+    const result = (provider: 'rpm' | 'discogs', id: string, title: string): ReleaseResult =>
+      ({ provider, id, title, artist: 'Manu Chao', year: 1998, country: null, format: null, trackCount: 16, label: null, catalogNumber: null, relevance: 1, coverUrl: null });
+    const merged = mergeResults([result('rpm', 'a', 'old'), result('discogs', 'a', 'other source')], [result('rpm', 'a', 'new'), result('rpm', 'b', 'more')]);
+    expect(merged.map((r) => `${r.provider}/${r.id} ${r.title}`)).toEqual(['rpm/a new', 'discogs/a other source', 'rpm/b more']);
   });
 });
 

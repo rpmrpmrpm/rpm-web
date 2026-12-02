@@ -132,7 +132,15 @@ export interface Catalogue {
   // Whether songs are explicit, decided song by song by the API: one answer per song, in the same order, true,
   // false or null for not known. With an album, every song of it in one request; without one, a single song.
   // A failed call throws.
-  advisory(artist: string, album: string | null, songs: readonly AdvisoryAsk[]): Promise<(boolean | null)[]>;
+  advisory(artist: string, album: string | null, songs: readonly AdvisoryAsk[]): Promise<Advisory>;
+}
+
+// What the advisory route said: one answer per song asked, in the same order, true, false or null for not known.
+// whole is false when the API was still asking after its one re-ask: what it said is used, and a song it left unknown
+// may be known later.
+export interface Advisory {
+  explicit: (boolean | null)[];
+  whole: boolean;
 }
 
 // One song as the advisory route asks about it: its title, and its length in whole seconds (0 when not known).
@@ -226,7 +234,8 @@ export function decideBySong(song: Song, explicitInStore: boolean | null): numbe
 }
 
 // What the API said about a record's songs: one answer per song given, in the same order (null for not known or
-// not asked). whole is false when a request for one song failed; the answers before it are kept.
+// not asked). whole is false when a request for one song failed, or an answer was still partial after its re-ask;
+// the answers before it are kept.
 export interface StoreAnswers {
   explicit: (boolean | null)[];
   whole: boolean;
@@ -250,8 +259,9 @@ export async function askStore(
 
   const wire = (song: Song): AdvisoryAsk => ({ title: (song.title ?? '').trim(), seconds: song.seconds > 0 ? Math.round(song.seconds) : 0 });
   const byAlbum = await catalogue.advisory(artist, album, asked.map((i) => wire(songs[i]!)));
+  let whole = byAlbum.whole;
   // One answer per song asked, in the order asked. Another count is not an answer to this question.
-  if (byAlbum.length === asked.length) asked.forEach((i, k) => (answers[i] = byAlbum[k] ?? null));
+  if (byAlbum.explicit.length === asked.length) asked.forEach((i, k) => (answers[i] = byAlbum.explicit[k] ?? null));
 
   let searched = 0;
   for (const i of asked) {
@@ -261,12 +271,13 @@ export async function askStore(
     searched++;
     try {
       const one = await catalogue.advisory(songs[i]!.artist?.trim() || artist, null, [wire(songs[i]!)]);
-      answers[i] = one.length === 1 ? (one[0] ?? null) : null;
+      answers[i] = one.explicit.length === 1 ? (one.explicit[0] ?? null) : null;
+      whole &&= one.whole;
     } catch {
       return { explicit: answers, whole: false };
     }
   }
-  return { explicit: answers, whole: true };
+  return { explicit: answers, whole };
 }
 
 // The flags the API's song-by-song answers give one record's songs: rpmId to 1, only for the songs that change.

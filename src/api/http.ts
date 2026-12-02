@@ -6,6 +6,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    // For a 503 that names a Retry-After: the API is still asking, and says when to ask again.
+    readonly retryAfterMs: number | null = null,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -29,6 +31,61 @@ export interface CallOptions {
   // Bytes sent as they are, with their own type, in place of a JSON body: a picture.
   raw?: { bytes: Uint8Array; type: string };
   signal?: AbortSignal;
+  // Read past the browser's cache: the one re-ask after a partial answer.
+  fresh?: boolean;
+}
+
+// What the rpm API says about an answer: whether it is only part of one, and how long to wait before asking again.
+// A partial answer carries X-RPM-Partial and Retry-After; a whole answer carries neither. The API also lists the pending
+// parts in the body (pending). It sets that list exactly when it sets the header, so the header alone is read. The
+// matching code on the other apps is AnswerMarks in RPM.Core, in the iOS app and in the Android core.
+export interface AnswerMarks {
+  partial: boolean;
+  retryAfterMs: number;
+}
+
+export const PARTIAL_HEADER = 'X-RPM-Partial';
+
+// Tells the API that this app understands rpm's own ids (see entry-ids.ts).
+export const ENTRIES_HEADER = 'X-RPM-Entries';
+
+const DEFAULT_WAIT_MS = 5000;
+// The shortest wait: a zero or a date in the past must not make a loop of requests.
+const MIN_WAIT_MS = 1000;
+// The longest wait. Play counts say 31 seconds; nothing the API asks takes longer.
+const MAX_WAIT_MS = 60_000;
+
+// The Retry-After header as a wait in milliseconds: seconds, or an HTTP date. Kept between one second and a minute.
+export function waitMs(header: string | null, now: number): number {
+  const text = header?.trim() ?? '';
+  let named: number | null = null;
+  if (/^-?\d+$/.test(text)) {
+    named = Math.min(Number(text), MAX_WAIT_MS / 1000) * 1000;
+  } else if (text) {
+    const at = Date.parse(text);
+    if (!Number.isNaN(at)) named = at - now;
+  }
+  return Math.min(Math.max(named ?? DEFAULT_WAIT_MS, MIN_WAIT_MS), MAX_WAIT_MS);
+}
+
+export function marksOf(response: Response, now = Date.now()): AnswerMarks {
+  return { partial: response.headers.has(PARTIAL_HEADER), retryAfterMs: waitMs(response.headers.get('Retry-After'), now) };
+}
+
+// An answer from the rpm API that may be only part of one. Show value at once; keep it only when whole. later is the
+// one re-ask after the wait the API names: it is not tied to the page that asked, so its answer can be kept for the
+// next page, and it gives null when the re-ask was not answered. It is null for a whole answer and for the re-ask's
+// own answer: there is only one re-ask.
+export interface Reply<T> {
+  value: T;
+  whole: boolean;
+  later: Promise<Reply<T> | null> | null;
+}
+
+// The last answer there will be: the re-ask's when there is one and it was answered, otherwise this one. For callers
+// that keep what they get and have nothing to show before it.
+export async function lastOf<T>(reply: Reply<T>): Promise<Reply<T>> {
+  return (reply.later ? await reply.later : null) ?? reply;
 }
 
 const ATTEMPTS = 3;
@@ -45,6 +102,11 @@ export class Api {
   ) {}
 
   async call(path: string, options: CallOptions = {}): Promise<Response> {
+    return this.calling(path, options, false);
+  }
+
+  // stillAsking: a 503 that names a Retry-After is not tried again here. reply waits it out once instead.
+  private async calling(path: string, options: CallOptions, stillAsking: boolean): Promise<Response> {
     const method = options.method ?? 'GET';
 
     // Only a read is repeated. Repeating a write that reached the service could do it twice.
@@ -54,7 +116,8 @@ export class Api {
       try {
         return await this.send(path, method, options);
       } catch (error) {
-        const again = error instanceof ApiError && error.transient && attempt < attempts;
+        const asking = stillAsking && error instanceof ApiError && error.retryAfterMs !== null;
+        const again = error instanceof ApiError && error.transient && !asking && attempt < attempts;
         if (!again) throw error;
         await this.wait(FIRST_WAIT_MS * 2 ** (attempt - 1));
       }
@@ -62,7 +125,45 @@ export class Api {
   }
 
   async json<T>(path: string, read: (raw: unknown) => T, options: CallOptions = {}): Promise<T> {
-    const response = await this.call(path, options);
+    return this.parse(path, await this.call(path, options), read);
+  }
+
+  // A read from the catalogue, whose answer may be only part of one (see Reply). A first partial answer carries one
+  // re-ask after Retry-After. A 503 that names a Retry-After means the API is still asking: it is waited out once and
+  // asked once more, and that answer is given, because there is nothing to show before it.
+  reply<T>(path: string, read: (raw: unknown) => T, options: CallOptions = {}): Promise<Reply<T>> {
+    return this.replying(path, read, options, true);
+  }
+
+  private async replying<T>(path: string, read: (raw: unknown) => T, options: CallOptions, first: boolean): Promise<Reply<T>> {
+    let response: Response;
+    try {
+      response = await this.calling(path, options, true);
+    } catch (error) {
+      if (!first || !(error instanceof ApiError) || error.retryAfterMs === null) throw error;
+      await this.wait(error.retryAfterMs);
+      return this.replying(path, read, { ...options, fresh: true }, false);
+    }
+
+    const value = await this.parse(path, response, read);
+    const marks = marksOf(response);
+    if (!marks.partial) return { value, whole: true, later: null };
+    if (!first) return { value, whole: false, later: null };
+
+    // Not tied to the caller's signal: a page that closes does not stop it.
+    const again = { ...options, fresh: true, signal: undefined };
+    const later = (async () => {
+      await this.wait(marks.retryAfterMs);
+      try {
+        return await this.replying(path, read, again, false);
+      } catch {
+        return null;
+      }
+    })();
+    return { value, whole: false, later };
+  }
+
+  private async parse<T>(path: string, response: Response, read: (raw: unknown) => T): Promise<T> {
     let raw: unknown;
     try {
       raw = await response.json();
@@ -83,7 +184,7 @@ export class Api {
   }
 
   private async once(path: string, method: string, options: CallOptions, token: string | null): Promise<Response> {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { [ENTRIES_HEADER]: 'rpm' };
     if (token) headers.Authorization = `Bearer ${token}`;
     if (options.raw) headers['Content-Type'] = options.raw.type;
     else if (options.body !== undefined) headers['Content-Type'] = 'application/json';
@@ -95,6 +196,7 @@ export class Api {
         headers,
         body,
         signal: options.signal,
+        ...(options.fresh ? { cache: 'no-store' as const } : {}),
       });
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
@@ -104,6 +206,7 @@ export class Api {
 
   private checked(path: string, response: Response): Response {
     if (response.ok) return response;
-    throw new ApiError(response.status, `${path} answered ${response.status}.`);
+    const retryAfter = response.status === 503 ? response.headers.get('Retry-After') : null;
+    throw new ApiError(response.status, `${path} answered ${response.status}.`, retryAfter === null ? null : waitMs(retryAfter, Date.now()));
   }
 }

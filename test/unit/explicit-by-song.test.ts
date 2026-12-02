@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { Api } from '../../src/api/http';
+import { Api, type Reply } from '../../src/api/http';
+import { partial, whole } from './replies';
 import { askStore, decideBySong, flagsBySong, MOST_SONG_SEARCHES, SONG_BREATH_MS, type AdvisoryAsk, type Catalogue, type Imported, type Song } from '../../src/import/explicit-fill';
 import { Importer, type Transfers } from '../../src/import/importer';
 import type { ImportMedia } from '../../src/import/media';
@@ -55,6 +56,9 @@ describe('the explicit flag song by song', () => {
   });
 });
 
+// An advisory answer that is whole.
+const said = (explicit: (boolean | null)[]) => ({ explicit, whole: true });
+
 describe('asking the API song by song', () => {
   const record = [song('The Invitation', 174.4), song('Crime Wave', 224, 2), song('Stretch', 248, 1), song('Flight 187', 251), song('Man’s World', 171, 0, '50 Cent feat. Hayes')];
 
@@ -63,8 +67,8 @@ describe('asking the API song by song', () => {
     const catalogue = {
       advisory: async (artist: string, album: string | null, songs: readonly AdvisoryAsk[]) => {
         asked.push([artist, album, songs]);
-        if (album) return songs.map((s) => (s.title === 'Flight 187' || s.title === 'Man’s World' ? null : true));
-        return [songs[0]!.title === 'Flight 187' ? false : null];
+        if (album) return said(songs.map((s) => (s.title === 'Flight 187' || s.title === 'Man’s World' ? null : true)));
+        return said([songs[0]!.title === 'Flight 187' ? false : null]);
       },
     };
     const pauses: number[] = [];
@@ -90,7 +94,7 @@ describe('asking the API song by song', () => {
   });
 
   it('asks about no more than the limit of songs one by one', async () => {
-    const advisory = vi.fn(async (_artist: string, _album: string | null, songs: readonly AdvisoryAsk[]) => songs.map(() => null));
+    const advisory = vi.fn(async (_artist: string, _album: string | null, songs: readonly AdvisoryAsk[]) => said(songs.map(() => null)));
     const many = Array.from({ length: MOST_SONG_SEARCHES + 5 }, (_, i) => song(`Song ${i}`, 200));
 
     const store = await askStore({ advisory }, 'Somebody', 'Something', many, async () => {});
@@ -108,7 +112,7 @@ describe('asking the API song by song', () => {
     const catalogue = {
       advisory: async (_artist: string, album: string | null, songs: readonly AdvisoryAsk[]) => {
         if (!album) throw new Error('HTTP 503');
-        return songs.map((s) => (s.title === 'Crime Wave' ? true : null));
+        return said(songs.map((s) => (s.title === 'Crime Wave' ? true : null)));
       },
     };
 
@@ -118,23 +122,43 @@ describe('asking the API song by song', () => {
   });
 
   it('does not read an answer with another number of songs', async () => {
-    const store = await askStore({ advisory: async (_a, album) => (album ? [true] : [null]) }, '50 Cent', 'X', [song('A', 1), song('B', 2)], async () => {});
+    const store = await askStore({ advisory: async (_a, album) => said(album ? [true] : [null]) }, '50 Cent', 'X', [song('A', 1), song('B', 2)], async () => {});
     expect(store.explicit).toEqual([null, null]);
   });
 
+  it('uses what an answer that is still partial says, and reports the record as not asked to the end', async () => {
+    const catalogue = {
+      advisory: async (_artist: string, album: string | null, songs: readonly AdvisoryAsk[]) =>
+        album ? { explicit: songs.map((s) => (s.title === 'Crime Wave' ? true : null)), whole: false } : said([null]),
+    };
+
+    const store = await askStore(catalogue, '50 Cent', 'Before I Self Destruct', record, async () => {});
+
+    expect(store).toEqual({ explicit: [null, true, null, null, null], whole: false });
+  });
+
   it('sends the record as one address, each title with its length', async () => {
-    const json = vi.fn(async (_path: string, read: (raw: unknown) => unknown) =>
-      read({ songs: [{ title: 'Crime Wave', seconds: 224, explicit: true }, { title: 'Flight 187', seconds: 0, explicit: null }] }),
+    const reply = vi.fn(async (_path: string, read: (raw: unknown) => unknown) =>
+      whole(read({ songs: [{ title: 'Crime Wave', seconds: 224, explicit: true }, { title: 'Flight 187', seconds: 0, explicit: null }] })),
     );
-    const lookup = new ReleaseLookup({ json } as unknown as Pick<Api, 'json'>);
+    const lookup = new ReleaseLookup({ reply } as never);
 
     const answers = await lookup.advisory('50 Cent', 'Before I Self Destruct', [
       { title: 'Crime Wave', seconds: 224.4 },
       { title: 'Flight 187', seconds: 0 },
     ]);
 
-    expect(answers).toEqual([true, null]);
-    expect(json.mock.calls[0]![0]).toBe('metadata/advisory?artist=50+Cent&album=Before+I+Self+Destruct&title=Crime+Wave&seconds=224&title=Flight+187&seconds=0');
+    expect(answers).toEqual({ explicit: [true, null], whole: true });
+    expect(reply.mock.calls[0]![0]).toBe('metadata/advisory?artist=50+Cent&album=Before+I+Self+Destruct&title=Crime+Wave&seconds=224&title=Flight+187&seconds=0');
+  });
+
+  it('waits out the re-ask of a partial answer, and says whether the last answer is whole', async () => {
+    const songs = (explicit: boolean | null) => ({ songs: [{ explicit }] });
+    const ask = async (second: Reply<unknown>) =>
+      new ReleaseLookup({ reply: async () => partial(songs(null), second) } as never).advisory('50 Cent', null, [{ title: 'Crime Wave', seconds: 224 }]);
+
+    expect(await ask(whole(songs(true)))).toEqual({ explicit: [true], whole: true });
+    expect(await ask({ value: songs(true), whole: false, later: null })).toEqual({ explicit: [true], whole: false });
   });
 });
 
@@ -166,7 +190,7 @@ describe('the explicit look-up after an import, for a record with no sure releas
     const catalogue: Catalogue = {
       searchRpm: async () => [],
       detail: async () => Promise.reject(new Error('not asked')),
-      advisory: async (_artist, _album, songs) => songs.map((s) => (s.title === 'Crime Wave' ? true : null)),
+      advisory: async (_artist, _album, songs) => said(songs.map((s) => (s.title === 'Crime Wave' ? true : null))),
     };
 
     const queue = new ImportQueue();

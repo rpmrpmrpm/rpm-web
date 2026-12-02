@@ -11,6 +11,7 @@ import { groundWire, readGround } from '../../src/social/ground';
 import { ListeningShare } from '../../src/social/listening';
 import { drawnSize } from '../../src/social/pictures';
 import { threadLines } from '../../src/social/thread';
+import { partial, settled, waiting, whole } from './replies';
 
 afterEach(() => vi.useRealTimers());
 
@@ -138,6 +139,9 @@ describe('review covers', () => {
     const held = new Map<string, string>();
     return { getItem: (key: string) => held.get(key) ?? null, setItem: (key: string, value: string) => void held.set(key, value) };
   };
+  // Api.reply giving what json gives for the path, whole.
+  const answering = (json: (path: string) => Promise<unknown>) => ({ reply: vi.fn(async (path: string, read: (raw: unknown) => unknown) => whole(read(await json(path)))) });
+  const results = (address: string | null) => ({ results: address ? [{ thumbUrl: address }] : [] });
 
   it('finds the reader own copy by title and artist, whatever the case', () => {
     const albums = [album('1', 'Blue', 'Joni Mitchell'), album('2', 'Blue', 'Weezer')];
@@ -149,7 +153,7 @@ describe('review covers', () => {
   it('searches a record once, and keeps a cover for a month and none for a week', async () => {
     let now = 0;
     const json = vi.fn(async (path: string) => ({ results: path.includes('Found') ? [{ thumbUrl: 'https://x/thumb', fullUrl: 'https://x/full' }] : [] }));
-    const covers = new FeedCovers({ json } as never, store, () => now);
+    const covers = new FeedCovers(answering(json) as never, store, () => now);
     expect(await covers.found('A', 'Found')).toBe('https://x/thumb');
     expect(await covers.found('A', 'None')).toBeNull();
     now += 8 * 24 * 60 * 60_000;
@@ -162,7 +166,7 @@ describe('review covers', () => {
   it('keeps no answer from a failed search, and rests for a minute after it', async () => {
     let now = 0;
     const json = vi.fn().mockRejectedValueOnce(new Error('429')).mockResolvedValue({ results: [{ thumbUrl: 'https://x/t' }] });
-    const covers = new FeedCovers({ json } as never, store, () => now);
+    const covers = new FeedCovers(answering(json) as never, store, () => now);
     expect(await covers.found('A', 'B')).toBeNull();
     expect(await covers.found('A', 'B')).toBeNull();
     expect(json).toHaveBeenCalledTimes(1);
@@ -179,9 +183,49 @@ describe('review covers', () => {
       running--;
       return { results: [] };
     });
-    const covers = new FeedCovers({ json } as never, store);
+    const covers = new FeedCovers(answering(json) as never, store);
     await Promise.all(['a', 'b', 'c'].map((title) => covers.found('X', title)));
     expect(most).toBe(1);
+  });
+
+  it('keeps a cover a partial answer names', async () => {
+    const reply = vi.fn(async () => waiting(results('https://x/part')).reply);
+    const covers = new FeedCovers({ reply } as never, store);
+    expect(await covers.found('A', 'B')).toBe('https://x/part');
+    expect(await covers.found('A', 'B')).toBe('https://x/part');
+    expect(reply).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits out the re-ask when a partial answer names no cover yet, and keeps what the whole answer says', async () => {
+    const reply = vi.fn(async () => partial(results(null), whole(results('https://x/whole'))));
+    const covers = new FeedCovers({ reply } as never, store);
+    expect(await covers.found('A', 'B')).toBe('https://x/whole');
+    expect(await covers.found('A', 'B')).toBe('https://x/whole');
+    expect(reply).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps no "none" from an answer that is still partial after its re-ask', async () => {
+    const none = results(null);
+    const reply = vi.fn(async () => partial(none, { value: none, whole: false, later: null }));
+    const covers = new FeedCovers({ reply } as never, store);
+    expect(await covers.found('A', 'B')).toBeNull();
+    expect(await covers.found('A', 'B')).toBeNull();
+    expect(reply).toHaveBeenCalledTimes(2);
+  });
+
+  it('searches a record once while its re-ask runs', async () => {
+    const first = waiting(results(null));
+    const reply = vi.fn(async () => first.reply);
+    const covers = new FeedCovers({ reply } as never, store);
+    const one = covers.found('A', 'B');
+    const two = covers.found('A', 'B');
+    await settled();
+    // The queue is free while the re-ask waits: another record is searched.
+    reply.mockImplementation(async () => whole(results('https://x/c')) as never);
+    expect(await covers.found('C', 'D')).toBe('https://x/c');
+    first.settle(whole(results('https://x/b')));
+    expect([await one, await two]).toEqual(['https://x/b', 'https://x/b']);
+    expect(reply).toHaveBeenCalledTimes(2);
   });
 });
 

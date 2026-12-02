@@ -113,7 +113,7 @@ describe('the records of an import', () => {
         { provider: 'rpm' as const, id: 'r1', title: 'DAMN. (Collectors Edition)', artist: 'Kendrick Lamar', year: 0, country: null, format: null, trackCount: 4, label: null, catalogNumber: null, relevance: 90, coverUrl: null },
       ]),
       detail: vi.fn(async ({ id }) => ({ ...damn, id })),
-      advisory: async () => [],
+      advisory: async () => ({ explicit: [], whole: true }),
     };
     const found = await findRelease(catalogue, { artist: 'Kendrick Lamar', title: 'DAMN.', trackCount: 4, releaseId: null });
     expect(found?.id).toBe('r1');
@@ -166,7 +166,7 @@ describe('the explicit look-up after an import', () => {
       searchRpm: async () => [{ provider: 'rpm', id: 'r1', title: 'DAMN.', artist: 'Kendrick Lamar', year: 0, country: null, format: null, trackCount: 4, label: null, catalogNumber: null, relevance: 1, coverUrl: null }],
       detail: async () => damn,
       // BLOOD. has no flag on the listing, so it is asked about song by song: not known.
-      advisory: async (_artist, _album, songs) => songs.map(() => null),
+      advisory: async (_artist, _album, songs) => ({ explicit: songs.map(() => null), whole: true }),
     };
 
     const queue = new ImportQueue();

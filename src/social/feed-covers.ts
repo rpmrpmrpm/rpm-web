@@ -7,7 +7,7 @@
 // review at once and the server answers a burst with 429. After a refusal or a failure no search is sent for a
 // minute. A failure is never kept as "no cover".
 
-import type { Api } from '../api/http';
+import type { Api, Reply } from '../api/http';
 import type { CloudAlbum } from '../library/albums';
 
 const DAY = 24 * 60 * 60_000;
@@ -22,6 +22,15 @@ export interface KeptStore {
 }
 
 type Kept = Record<string, { at: number; address: string | null }>;
+
+interface SearchAnswer {
+  results?: { thumbUrl?: string; fullUrl?: string }[];
+}
+
+const coverIn = (answer: SearchAnswer): string | null => {
+  const first = answer.results?.[0];
+  return first ? first.thumbUrl || first.fullUrl || null : null;
+};
 
 const fold = (value: string) => value.trim().toLocaleLowerCase();
 
@@ -41,7 +50,7 @@ export class FeedCovers {
   private restUntil = 0;
 
   constructor(
-    private readonly api: Pick<Api, 'json'>,
+    private readonly api: Pick<Api, 'reply'>,
     private readonly store: () => KeptStore | null,
     private readonly clock: () => number = Date.now,
   ) {}
@@ -78,10 +87,23 @@ export class FeedCovers {
     // A record asked for twice while its search runs waits for that one search.
     let asking = this.asked.get(key);
     if (!asking) {
-      asking = this.next(() => this.search(key, artist, title)).finally(() => this.asked.delete(key));
+      asking = this.ask(key, artist, title).finally(() => this.asked.delete(key));
       this.asked.set(key, asking);
     }
     return asking;
+  }
+
+  private async ask(key: string, artist: string, title: string): Promise<string | null> {
+    const first = await this.next(() => this.search(artist, title));
+    if (!first) return null;
+
+    // A partial answer with no cover yet is waited out once (its re-ask), outside the one-search queue. A cover a
+    // partial answer names is a real cover.
+    const last = (!first.whole && !coverIn(first.value) ? await first.later : null) ?? first;
+    const address = coverIn(last.value);
+    // No cover in an answer that is still partial is not "no cover": the record is searched again next time.
+    if (address || last.whole) this.keep(key, address);
+    return address;
   }
 
   private next<T>(run: () => Promise<T>): Promise<T> {
@@ -90,15 +112,12 @@ export class FeedCovers {
     return turn;
   }
 
-  private async search(key: string, artist: string, title: string): Promise<string | null> {
+  // Null after a refusal or a failure, and while resting from one.
+  private async search(artist: string, title: string): Promise<Reply<SearchAnswer> | null> {
     if (this.clock() < this.restUntil) return null;
     const words = new URLSearchParams({ limit: '1', artist: artist.trim(), album: title.trim() });
     try {
-      const answer = await this.api.json(`artwork/search?${words}`, (raw) => raw as { results?: { thumbUrl?: string; fullUrl?: string }[] });
-      const first = answer.results?.[0];
-      const address = first ? first.thumbUrl || first.fullUrl || null : null;
-      this.keep(key, address);
-      return address;
+      return await this.api.reply(`artwork/search?${words}`, (raw) => raw as SearchAnswer);
     } catch {
       this.restUntil = this.clock() + REST_MS;
       return null;

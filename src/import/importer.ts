@@ -2,6 +2,7 @@
 // RpmCloudClient.UploadAsync on the desktop. A track counts as imported when cloud/upload/complete has
 // answered, and not before.
 
+import { withoutRpmIds } from '../api/entry-ids';
 import { ApiError, type Api } from '../api/http';
 import type { CloudQuota } from '../api/wire';
 import { readQuota } from '../api/wire';
@@ -117,10 +118,11 @@ export const base64 = (bytes: Uint8Array): string => {
 };
 
 // The private half of a track: its tags, its art and its id. The names are TagSidecar's, because a
-// desktop reads this to rebuild the file. A field with no value is left out, as the desktop does.
+// desktop reads this to rebuild the file. A field with no value is left out, as the desktop does, and so is an rpm
+// id in a MusicBrainz field.
 export function buildSidecar(row: ImportRow, rpmId: string, path: string, art: { bytes: Uint8Array; mime: string } | null) {
   const sidecar: Record<string, unknown> = { Version: 5, RelativePath: path, Extension: row.extension };
-  for (const [field, value] of Object.entries(row.tags)) {
+  for (const [field, value] of Object.entries(withoutRpmIds(row.tags))) {
     if (value !== null && value !== undefined && value !== '' && value !== 0) sidecar[field] = value;
   }
   sidecar.RpmId = rpmId;

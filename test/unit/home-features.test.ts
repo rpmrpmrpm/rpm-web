@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../src/api/http';
+import { partial, settled, waiting, whole } from './replies';
 import { ArtistArt } from '../../src/library/artist-art';
 import { bannerLayout, chooseQuickPicks, FEATURE_COUNT, featureStrip, inPanels, type FeatureSources } from '../../src/library/home-features';
 
@@ -97,7 +98,7 @@ describe('the quick selection', () => {
 
 describe('an act\'s pictures', () => {
   const art = (json: (path: string) => Promise<unknown>) =>
-    new ArtistArt({ json: vi.fn(async (path: string, read: (raw: unknown) => unknown) => read(await json(path))) } as never, async (address) => `signed/${address}`);
+    new ArtistArt({ reply: vi.fn(async (path: string, read: (raw: unknown) => unknown) => whole(read(await json(path)))) } as never, async (address) => `signed/${address}`);
 
   it('asks by the act\'s name, and hands back an address in rpm\'s own store', async () => {
     const json = vi.fn(async () => ({ backgrounds: ['wide.jpg'], thumbs: ['square.jpg'] }));
@@ -127,5 +128,35 @@ describe('an act\'s pictures', () => {
     const pictures = art(json);
     expect(await pictures.photo('A')).toBeNull();
     expect(await pictures.photo('A')).toBe('signed/a.jpg');
+  });
+
+  it('shows a photograph from a partial answer, and knows it only once the answer is whole', async () => {
+    const first = waiting({ cover: null, backgrounds: ['part.jpg'], thumbs: [], logo: null });
+    const reply = vi.fn(async () => first.reply);
+    const pictures = new ArtistArt({ reply } as never, async (address) => `signed/${address}`);
+    const told: string[] = [];
+    pictures.listen((key) => told.push(key));
+
+    expect(await pictures.photo('Manu Chao')).toBe('signed/part.jpg');
+    expect(pictures.knownPhoto('Manu Chao')).toBeUndefined();
+    first.settle(whole({ cover: null, backgrounds: ['whole.jpg'], thumbs: [], logo: null }));
+    await settled();
+
+    expect(told).toEqual(['manu chao']);
+    expect(await pictures.photo('Manu Chao')).toBe('signed/whole.jpg');
+    expect(pictures.knownPhoto('Manu Chao')).toBe('signed/whole.jpg');
+    expect(reply).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not take no photograph in a partial answer for "no photograph"', async () => {
+    const none = { cover: null, backgrounds: [], thumbs: [], logo: null };
+    const reply = vi.fn(async () => partial(none, { value: none, whole: false, later: null }));
+    const pictures = new ArtistArt({ reply } as never, async (address) => `signed/${address}`);
+
+    expect(await pictures.photo('A')).toBeNull();
+    expect(pictures.knownPhoto('A')).toBeUndefined();
+    await settled();
+    await pictures.photo('A');
+    expect(reply).toHaveBeenCalledTimes(2);
   });
 });
