@@ -9,6 +9,16 @@ import { chromium } from 'playwright';
 
 const port = 8129;
 const site = `http://localhost:${port}`;
+
+// Where the screenshots go, for a person to look at. Not checked.
+const shots = process.env.LIBRARY_SHOTS;
+
+async function shot(page, name) {
+  if (!shots) return;
+  await page.waitForSelector('#opening', { state: 'detached' });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${shots}/${name}.png` });
+}
 const root = new URL('../..', import.meta.url).pathname;
 const server = spawn('npx', ['vite', '--port', String(port), '--strictPort'], { cwd: root, stdio: 'ignore', detached: true });
 await new Promise((done) => setTimeout(done, 2500));
@@ -56,6 +66,8 @@ async function open(viewport = { width: 1440, height: 900 }, words = {}) {
   const asked = [];
   page.on('pageerror', (error) => problems.push(String(error)));
   const playlists = [{ playlistId: 'p1', name: 'Road trip', trackIds: ['a1', 'gone'], folder: [], updatedAt: 5 }];
+  // The desktop's generated lists. None unless a test puts some here.
+  const moodlists = [];
   const answer = (route, status, body = {}) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
   await page.route(`${site}/accounts/**`, (route) => {
@@ -70,7 +82,7 @@ async function open(viewport = { width: 1440, height: 900 }, words = {}) {
     const method = route.request().method();
     if (path === 'cloud/list') return answer(route, 200, { files: FILES, nextCursor: null });
     if (path === 'cloud/playlists') return answer(route, 200, { playlists });
-    if (path === 'cloud/moodlists') return answer(route, 404);
+    if (path === 'cloud/moodlists') return moodlists.length ? answer(route, 200, { lists: moodlists }) : answer(route, 404);
     if (path === 'cloud/track-plays') return answer(route, 200, { tracks: [] });
     if (path === 'cloud/album-marks') return answer(route, 200, { albums: [] });
     if (path === 'artwork') return answer(route, 200, { cover: null, backgrounds: ['https://pictures.test/photo.jpg'], thumbs: [], logo: null });
@@ -117,7 +129,7 @@ async function open(viewport = { width: 1440, height: 900 }, words = {}) {
   await page.goto(site);
   await page.waitForSelector('.rail');
   await page.waitForSelector('.card');
-  return { page, playlists, problems, marks, pushes, sheets, asked };
+  return { page, playlists, moodlists, problems, marks, pushes, sheets, asked };
 }
 
 const rail = (page, name) => page.click(`.rail button:has-text("${name}")`);
@@ -422,6 +434,34 @@ test('Playlists says what is in the desktop app, and can be made and filled here
   await page.waitForFunction((lists) => lists, playlists.length);
   await page.waitForTimeout(200);
   assert.ok(playlists[0].trackIds.length > 0);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('the wall says what kind of list each tile is, and Play in a list menu counts a start of the list', async () => {
+  const { page, moodlists, problems } = await open();
+  moodlists.push(
+    { id: 'g1', kind: 'Calm', title: 'Calm', genre: 'Jazz', decade: 0, trackIds: ['a1'] },
+    { id: 'g2', kind: 'Energetic', title: 'Energetic', genre: null, decade: 0, trackIds: ['a1'] },
+    { id: 'g3', kind: 'Decade', title: '1990s', genre: null, decade: 1990, trackIds: ['a1'] },
+    { id: 'g4', kind: 'MostPlayed', title: 'Most played', genre: null, decade: 0, trackIds: ['a1', 'a2'] },
+  );
+
+  await rail(page, 'Playlists');
+  await page.waitForSelector('.tile:has-text("Most played")');
+  const lines = await page.$$eval('.tile', (tiles) => Object.fromEntries(tiles.map((tile) => [tile.querySelector('strong').textContent, tile.querySelector('.line').textContent])));
+  assert.equal(lines['Road trip'], 'Playlist by A');
+  assert.equal(lines['Calm'], 'Jazz');
+  assert.equal(lines['Energetic'], 'Mood playlist');
+  assert.equal(lines['1990s'], 'Mood playlist');
+  assert.match(lines['Most played'], /^2 songs/);
+  await shot(page, 'playlists-wall');
+
+  await page.click('.tile:has-text("Road trip")', { button: 'right' });
+  await page.click('[role=menuitem]:has(.label:text-is("Play"))');
+  const counted = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('rpm.listPlays.')).map((key) => JSON.parse(localStorage.getItem(key))));
+  assert.equal(counted.length, 1);
+  assert.equal(counted[0]['playlist:p1']?.plays, 1);
   assert.deepEqual(problems, []);
   await page.close();
 });

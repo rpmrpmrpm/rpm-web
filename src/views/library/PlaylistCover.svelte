@@ -37,8 +37,8 @@
     };
   });
 
-  // The five lists with no picture of their own show their colours behind the window, where the desktop draws its
-  // room. Only once the frame is here: a room with no frame round it would be a plain square of colour.
+  // The lists made from listening have no picture of their own. They show their colours behind the window, where the
+  // desktop draws its room. Only once the frame is here: a room with no frame round it would be a plain square of colour.
   const room = $derived.by(() => {
     if (!framed?.look.roomed || !frame) return null;
     const [hot, mid, deep] = [framed.look.trio.hot, framed.look.trio.mid, framed.look.trio.deep].map((colour) => `rgb(${colour.join(' ')})`);

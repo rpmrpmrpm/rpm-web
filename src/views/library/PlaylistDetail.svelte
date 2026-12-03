@@ -2,7 +2,7 @@
   // One list, opened: its cover over the wash, the keys, and the running order. Rows of a list somebody made can
   // be dragged. The new order goes through the merge, so a song a phone added meanwhile stays.
   import { durationSeconds, type CloudTrack } from '../../api/wire';
-  import { covers, player } from '../../app';
+  import { covers, player, startedList } from '../../app';
   import { icons } from '../../design/icons';
   import type { CloudAlbum } from '../../library/albums';
   import { library, now } from '../../state.svelte';
@@ -13,9 +13,12 @@
   import { trackMenu } from './record-menu.svelte';
   import PlayingBars from './PlayingBars.svelte';
   import type { ListLook } from '../../library/list-look';
+  import type { CountedList } from '../../library/list-plays';
 
-  let { id = null, name, subtitle, tracks, glyph, version = 0, framed = null, onBack, onRemove, onMove, keys }: {
+  // counted: the list a start counts for, or null for Now playing, which is not a list.
+  let { id = null, counted, name, subtitle, tracks, glyph, version = 0, framed = null, onBack, onRemove, onMove, keys }: {
     id?: string | null;
+    counted: CountedList | null;
     name: string;
     subtitle: string;
     tracks: CloudTrack[];
@@ -100,6 +103,12 @@
       return;
     }
     player.play(tracks, index, { inAlbumOrder: false });
+    startedList(counted);
+  }
+
+  function playedFromTop() {
+    player.play(tracks, 0, { inAlbumOrder: false });
+    startedList(counted);
   }
 
   function nudged(event: KeyboardEvent, index: number) {
@@ -129,7 +138,7 @@
   };
 
   function shuffled() {
-    player.play(tracks, 0, { inAlbumOrder: false });
+    playedFromTop();
     if (!now.shuffled) player.toggleShuffle();
   }
 </script>
@@ -144,7 +153,7 @@
     </div>
     <div class="actions">
       {@render keys?.()}
-      <button class="round" disabled={!tracks.length} title={text('AlbumMenu_Play')} aria-label={text('AlbumMenu_Play')} onclick={() => player.play(tracks, 0, { inAlbumOrder: false })}><i class="icon">{icons.play}</i></button>
+      <button class="round" disabled={!tracks.length} title={text('AlbumMenu_Play')} aria-label={text('AlbumMenu_Play')} onclick={playedFromTop}><i class="icon">{icons.play}</i></button>
       <button class="round" disabled={!tracks.length} title={text('AlbumMenu_Shuffle')} aria-label={text('AlbumMenu_Shuffle')} onclick={shuffled}><i class="icon">{icons.shuffle}</i></button>
     </div>
   </header>

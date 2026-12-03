@@ -68,9 +68,10 @@ describe('the inks', () => {
 });
 
 describe('the kinds', () => {
-  it('puts five lists on the room', () => {
-    for (const kind of ['RightNow', 'OnRepeat', 'FavoriteTracks', 'FirstListens', 'LovedAndForgotten']) expect(roomed(kind)).toBe(true);
-    for (const kind of ['Calm', 'Decade', 'MostPlayed', 'LateNight', 'NeverPlayed']) expect(roomed(kind)).toBe(false);
+  it('puts every list made from listening on the room, and no mood list', () => {
+    const fromListening = ['RightNow', 'OnRepeat', 'FavoriteTracks', 'FirstListens', 'LovedAndForgotten', 'Rediscover', 'LateNight', 'MostPlayed', 'RecentlyAdded', 'RecentlyPlayed', 'NeverPlayed', 'PlayedNotLoved', 'KeepSkipping'];
+    for (const kind of fromListening) expect(roomed(kind)).toBe(true);
+    for (const kind of ['Calm', 'Energetic', 'Danceable', 'Focus', 'Sleep', 'Decade', 'Classical']) expect(roomed(kind)).toBe(false);
   });
 
   it('has no look for a kind it does not know', () => {

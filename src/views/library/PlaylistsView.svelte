@@ -5,9 +5,11 @@
   import { onMount } from 'svelte';
 
   import { durationSeconds, type CloudTrack } from '../../api/wire';
-  import { favorites, player, playlists } from '../../app';
+  import { favorites, player, playlists, session, startedList } from '../../app';
   import { icons } from '../../design/icons';
   import { hasAnother, listKey, Readings } from '../../library/generated-lists';
+  import { holding, lineOf, lineWords } from '../../library/list-line';
+  import type { CountedList } from '../../library/list-plays';
   import { lookOf } from '../../library/list-look';
   import { foldersIn, listsIn, PlaylistGone, type CloudPlaylist, type GeneratedList } from '../../library/playlists';
   import { library, now } from '../../state.svelte';
@@ -195,6 +197,13 @@
     const look = list.kind === 'favorites' ? null : lookOf(list.kind, list.genre, list.decade ?? 0);
     return look ? { name: generatedName(list), look } : null;
   };
+  // The line under each tile's name: what kind of row it is (see list-line.ts). The collection shown is always the
+  // signed-in account's own.
+  const owner = session.user?.displayName ?? null;
+  const holdingOf = (tracks: readonly CloudTrack[]) => holding(tracks.length, secondsOf(tracks));
+  const generatedLine = (list: GeneratedList) => lineWords(lineOf(list, owner), () => holdingOf(showingOf(list)));
+  const madeLine = lineWords(lineOf(null, owner), () => '');
+  const folderLine = lineWords({ kind: 'folder' }, () => '');
   const inHere = $derived(held ? listsIn(held, path) : []);
   const folders = $derived(held ? foldersIn(held, path, made) : []);
   const root = $derived(path.length === 0);
@@ -210,6 +219,10 @@
     return `${count === 1 ? text('Stats_PlaylistsOne') : text('Stats_Playlists', count)}  •  ${length}`;
   });
 
+  const openedCounted = $derived.by((): CountedList | null => {
+    if (pages.playlist?.kind === 'generated') return { generated: pages.playlist.list };
+    return open ? { playlistId: open.playlistId } : null;
+  });
   const openedName = $derived(pages.playlist?.kind === 'queue' ? text('Playlists_NowPlaying') : pages.playlist?.kind === 'generated' ? generatedName(pages.playlist.list) : (open?.name ?? ''));
   const openedLine = $derived(
     `${trackCount(shownTracks.length)}${missing > 0 ? `  •  ${missing === 1 ? text('Rpm_Playlist_MissingOne') : text('Rpm_Playlist_Missing', missing)}` : ''}`,
@@ -240,9 +253,18 @@
     return walk([], 0);
   });
 
-  // The app's own lists and a folder play. Only a list somebody made can be changed.
-  const playingMenu = (tracks: readonly CloudTrack[]): MenuEntry[] => [
-    { label: text('Playlists_Play'), glyph: icons.play, disabled: !tracks.length, run: () => player.play(tracks, 0, { inAlbumOrder: false }) },
+  // The app's own lists and a folder play. Only a list somebody made can be changed. counted: the list Play starts,
+  // or null for a folder, which is not a list.
+  const playingMenu = (tracks: readonly CloudTrack[], counted: CountedList | null): MenuEntry[] => [
+    {
+      label: text('Playlists_Play'),
+      glyph: icons.play,
+      disabled: !tracks.length,
+      run: () => {
+        player.play(tracks, 0, { inAlbumOrder: false });
+        startedList(counted);
+      },
+    },
     { label: text('Playlists_AddToNowPlaying'), glyph: icons.playlist, disabled: !tracks.length, run: () => player.addToQueue(tracks) },
   ];
 
@@ -252,7 +274,7 @@
   };
 
   const listMenu = (list: CloudPlaylist): MenuEntry[] => [
-    ...playingMenu(tracksOf(list.trackIds)),
+    ...playingMenu(tracksOf(list.trackIds), { playlistId: list.playlistId }),
     'rule',
     { label: text('Playlists_Rename'), glyph: icons.pen, run: openThen(list, () => { naming = 'rename'; typed = list.name; }) },
     { label: text('Playlists_ChangeCover'), glyph: icons.image, run: openThen(list, () => (naming = 'cover')) },
@@ -262,7 +284,7 @@
   function folderMenu(folder: string[]): MenuEntry[] {
     const under = (held ?? []).filter((list) => folder.every((name, index) => list.folder[index] === name));
     return [
-      ...playingMenu(under.flatMap((list) => tracksOf(list.trackIds))),
+      ...playingMenu(under.flatMap((list) => tracksOf(list.trackIds)), null),
       'rule',
       { label: text('Playlists_NewPlaylist'), glyph: icons.plus, run: () => { path = folder; ask('playlist'); } },
       { label: text('Playlists_NewFolder'), glyph: icons.folderClosed, run: () => { path = folder; ask('folder'); } },
@@ -278,11 +300,11 @@
   }
 </script>
 
-{#snippet tileFace(name: string, cover: import('svelte').Snippet, onclick: () => void, menu: () => MenuEntry[] = () => [])}
+{#snippet tileFace(name: string, line: string, cover: import('svelte').Snippet, onclick: () => void, menu: () => MenuEntry[] = () => [])}
   <li>
     <button class="tile" title={name} {onclick} use:menuOn={menu}>
       <span class="face">{@render cover()}</span>
-      <strong>{name}</strong>
+      <span class="words"><strong>{name}</strong><span class="line">{line}</span></span>
     </button>
   </li>
 {/snippet}
@@ -290,6 +312,7 @@
 {#if pages.playlist}
   <PlaylistDetail
     id={open?.playlistId ?? (pages.playlist.kind === 'generated' ? (pages.playlist.list.id ?? null) : null)}
+    counted={openedCounted}
     name={openedName}
     subtitle={openedLine}
     tracks={shownTracks}
@@ -361,26 +384,26 @@
           <ul class="wall" style:--tile="{tile}px">
             {#if root}
               {#snippet queueCover()}<PlaylistCover tracks={now.queue} glyph={icons.play} />{/snippet}
-              {@render tileFace(text('Playlists_NowPlaying'), queueCover, () => (pages.playlist = { kind: 'queue' }))}
+              {@render tileFace(text('Playlists_NowPlaying'), holdingOf(now.queue), queueCover, () => (pages.playlist = { kind: 'queue' }))}
             {/if}
             {#each inHere as playlist (playlist.playlistId)}
               {#snippet listCover()}<PlaylistCover id={playlist.playlistId} tracks={tracksOf(playlist.trackIds)} version={coverVersion} />{/snippet}
-              {@render tileFace(playlist.name, listCover, () => (pages.playlist = { kind: 'list', id: playlist.playlistId }), () => listMenu(playlist))}
+              {@render tileFace(playlist.name, madeLine, listCover, () => (pages.playlist = { kind: 'list', id: playlist.playlistId }), () => listMenu(playlist))}
             {/each}
             {#each automaticLists as list, index (`${list.kind}-${index}`)}
               {#snippet autoCover()}<PlaylistCover id={list.id ?? null} tracks={showingOf(list)} framed={framedOf(list)} />{/snippet}
-              {@render tileFace(generatedName(list), autoCover, () => (pages.playlist = { kind: 'generated', list }), () => playingMenu(showingOf(list)))}
+              {@render tileFace(generatedName(list), generatedLine(list), autoCover, () => (pages.playlist = { kind: 'generated', list }), () => playingMenu(showingOf(list), { generated: list }))}
             {/each}
             {#each folders as name (name)}
               {#snippet folderCover()}<PlaylistCover tracks={[]} glyph={icons.folderClosed} />{/snippet}
-              {@render tileFace(name, folderCover, () => (path = [...path, name]), () => folderMenu([...path, name]))}
+              {@render tileFace(name, folderLine, folderCover, () => (path = [...path, name]), () => folderMenu([...path, name]))}
             {/each}
           </ul>
         {/if}
       {:else}
         <ul class="tree">
           {#each favourite.trackIds.length ? [favourite, ...generated] : generated as list, index (`${list.kind}-${index}`)}
-            <li><button style:padding-left="22px" onclick={() => (pages.playlist = { kind: 'generated', list })} use:menuOn={() => playingMenu(showingOf(list))}><i class="icon">{icons.playlist}</i><span>{generatedName(list)}</span></button></li>
+            <li><button style:padding-left="22px" onclick={() => (pages.playlist = { kind: 'generated', list })} use:menuOn={() => playingMenu(showingOf(list), { generated: list })}><i class="icon">{icons.playlist}</i><span>{generatedName(list)}</span></button></li>
           {/each}
           {#each rows as row (`${row.folder?.join('/') ?? row.list?.playlistId}`)}
             <li>
@@ -624,19 +647,36 @@
     border-radius: 6px;
   }
 
-  .tile strong {
-    display: -webkit-box;
+  /* The name on one line and what kind of row it is under it, as a record shows its title over its artist. Both
+     keep their height when empty, so every tile in a row is the same height. The whole name is in the title. */
+  .words {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     max-width: 100%;
-    min-height: 30px;
+  }
+
+  .words > * {
+    max-width: 100%;
     overflow: hidden;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tile strong {
+    min-height: 16px;
     color: rgb(255 255 255 / 0.95);
     font-size: 12px;
     font-weight: 600;
+    line-height: 16px;
+  }
+
+  .line {
+    min-height: 15px;
+    color: rgb(255 255 255 / 0.6);
+    font-size: 11px;
     line-height: 15px;
-    text-align: center;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
   }
 
   .tree {

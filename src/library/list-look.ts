@@ -51,9 +51,23 @@ const HUES: Record<string, number> = {
 
 export const hueOf = (kind: string): number | undefined => HUES[kind];
 
-// The five lists that have nothing of their own to put behind the frame's window. Every other list shows the
-// picture the desktop stored for it there.
-const ROOMED = new Set(['RightNow', 'OnRepeat', 'FavoriteTracks', 'FirstListens', 'LovedAndForgotten']);
+// The lists made from listening. They have no picture of their own, so the room is drawn behind the frame's window.
+// A mood list shows the picture the desktop stored for it there. The desktop's CoverOverlay.Roomed holds the same set.
+const ROOMED = new Set([
+  'RightNow',
+  'OnRepeat',
+  'FavoriteTracks',
+  'FirstListens',
+  'LovedAndForgotten',
+  'Rediscover',
+  'LateNight',
+  'MostPlayed',
+  'RecentlyAdded',
+  'RecentlyPlayed',
+  'NeverPlayed',
+  'PlayedNotLoved',
+  'KeepSkipping',
+]);
 
 export const roomed = (kind: string): boolean => ROOMED.has(kind);
 
