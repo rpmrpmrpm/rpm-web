@@ -79,12 +79,14 @@ export class PersonView {
   private newTabs(): Tabs {
     const { community, userId, own } = this;
     const feedOf = (show: 'all' | 'reviews' | 'recommendations') => (before: number | null) => community.personFeed(userId, before, LONGEST_PERSON_FEED_PAGE, show);
-    const words = (key: string) => (own ? `${key}Own` : key);
+    // Each key is written in full: the web table holds only the keys the code names, so a key built at run time is
+    // missing from it.
+    const words = (mine: string, theirs: string) => (own ? mine : theirs);
     return {
       all: new FeedList({
         read: feedOf('all'),
         everyone: false,
-        emptyKey: words('Rpm_Profile_FeedEmpty'),
+        emptyKey: words('Rpm_Profile_FeedEmptyOwn', 'Rpm_Profile_FeedEmpty'),
         failedKey: 'Rpm_Profile_Offline',
         postMenus: true,
         votes: community,
@@ -93,7 +95,7 @@ export class PersonView {
       reviews: new FeedList({
         read: feedOf('reviews'),
         everyone: false,
-        emptyKey: words('Rpm_Profile_ReviewsEmpty'),
+        emptyKey: words('Rpm_Profile_ReviewsEmptyOwn', 'Rpm_Profile_ReviewsEmpty'),
         failedKey: 'Rpm_Profile_TabNotReady',
         postMenus: false,
         votes: community,
@@ -102,13 +104,13 @@ export class PersonView {
       recommendations: new FeedList({
         read: feedOf('recommendations'),
         everyone: false,
-        emptyKey: words('Rpm_Profile_RecommendationsEmpty'),
+        emptyKey: words('Rpm_Profile_RecommendationsEmptyOwn', 'Rpm_Profile_RecommendationsEmpty'),
         failedKey: 'Rpm_Profile_TabNotReady',
         postMenus: true,
         votes: community,
         takes: (item) => item.kind === 'recommendation',
       }),
-      replies: new ReplyList((before) => community.personReplies(userId, before), community, words('Rpm_Profile_RepliesEmpty')),
+      replies: new ReplyList((before) => community.personReplies(userId, before), community, words('Rpm_Profile_RepliesEmptyOwn', 'Rpm_Profile_RepliesEmpty')),
       favorites: new FavoritesView(community, userId, own, this.published),
     };
   }

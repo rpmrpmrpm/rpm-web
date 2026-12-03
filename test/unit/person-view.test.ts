@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { FeedPage, Post, Recommend } from '../../src/api/community';
 import { PersonView, PROFILE_TABS, type PersonReads } from '../../src/views/feed/person-view.svelte';
+import { loadStrings, text } from '../../src/strings/loc';
 
 const post = (postId: string, recommend: Recommend | null = null): Post => ({
   ownerId: 'u',
@@ -137,5 +138,25 @@ describe('a person\'s page', () => {
     expect(community.personFavorites).toHaveBeenCalledTimes(2);
     await person.pick('all');
     expect(community.personFeed).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the words on an empty tab', () => {
+  // The web table holds only the keys the code names in full, so a key built at run time is missing from it and shows
+  // as its own name. Each key is checked against the real English table.
+  it('come from the table on the reader own page and on somebody else page, for every tab', async () => {
+    await loadStrings('en');
+    for (const own of [true, false]) {
+      const person = page(reads(), own);
+      const shown: string[] = [];
+      for (const tab of PROFILE_TABS) {
+        await person.pick(tab.id);
+        const quiet = { all: person.all, reviews: person.reviews, recommendations: person.recommendations, replies: person.replies, favorites: person.favorites }[tab.id].quiet;
+        expect(quiet, `${tab.id}, own ${own}`).not.toBeNull();
+        shown.push(quiet!);
+      }
+      for (const key of shown) expect(text(key), key).not.toBe(key);
+      expect(shown.every((key) => key.endsWith('Own')), `own ${own}`).toBe(own);
+    }
   });
 });
