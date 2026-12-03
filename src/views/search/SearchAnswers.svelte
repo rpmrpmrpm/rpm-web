@@ -113,9 +113,9 @@
   </div>
 {/snippet}
 
-{#snippet row(index: number, title: string, line: string, end: string | null, thumb: { load?: () => Promise<string | null>; glyph: string; round?: boolean }, choose: () => void)}
+{#snippet row(index: number, title: string, line: string, end: string | null, thumb: { load?: () => Promise<string | null>; again?: (load: () => void) => () => void; glyph: string; round?: boolean }, choose: () => void)}
   <button class="answer" class:lit={index === lit} aria-label={line ? `${title}, ${line}` : title} onclick={choose}>
-    <SearchThumb load={thumb.load ?? null} glyph={thumb.glyph} round={thumb.round} />
+    <SearchThumb load={thumb.load ?? null} again={thumb.again ?? null} glyph={thumb.glyph} round={thumb.round} />
     <span class="words">
       <span class="title">{title}</span>
       {#if line}<span class="line">{line}</span>{/if}
@@ -141,7 +141,7 @@
     {#if shown.artists.length}
       {@render heading(text('Artists_Title'), more('artists', found.artists.length), () => librarySearch.toggle('artists'))}
       {#each shown.artists as artist, index (artist.name)}
-        {@render row(starts.artists + index, artist.name, albumsLine(ownAlbums(artist).length), null, { load: () => artistArt.photo(artist.name), glyph: icons.artist, round: true }, () => {
+        {@render row(starts.artists + index, artist.name, albumsLine(ownAlbums(artist).length), null, { load: () => artistArt.photo(artist.name), again: (load) => artistArt.whenWhole(artist.name, load), glyph: icons.artist, round: true }, () => {
           pages.artist = artist.name;
           toView('artists');
           done();

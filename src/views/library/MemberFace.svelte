@@ -3,21 +3,22 @@
   // circle carries their initials.
   import { artistArt } from '../../app';
   import type { BandMember } from '../../library/dossier';
+  import { picture } from '../picture';
+  import { readWhole } from '../whole';
 
   let { member }: { member: BandMember } = $props();
 
   let photo = $state<string | null>(null);
 
+  // A photograph from a partial answer is shown, and the whole one takes its place when it arrives.
   $effect(() => {
     const name = member.name;
-    let current = true;
     photo = null;
-    void artistArt.photo(name).then((url) => {
-      if (current) photo = url;
-    });
-    return () => {
-      current = false;
-    };
+    return readWhole(
+      () => artistArt.photo(name),
+      (again) => artistArt.whenWhole(name, again),
+      (url) => (photo = url),
+    );
   });
 
   const initials = $derived(
@@ -32,7 +33,7 @@
 
 <div class="member">
   <span class="face" class:gone={member.hasDied}>
-    {#if photo}<img src={photo} alt="" />{:else}{initials}{/if}
+    {#if photo}<img use:picture={photo} alt="" />{:else}{initials}{/if}
   </span>
   <small>{member.name}</small>
 </div>
@@ -47,6 +48,7 @@
   }
 
   .face {
+    position: relative;
     display: grid;
     place-items: center;
     width: 64px;

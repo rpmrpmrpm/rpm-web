@@ -21,15 +21,26 @@ export class Articles {
   // A failure throws, for the page to say so, and is asked again next time. A partial answer is given at once; the
   // whole one its re-ask brings is told to the listeners (see Answers).
   private ask(query: string): Promise<Article | null> {
-    const address = `metadata/article?${query}&languages=${encodeURIComponent(this.languages())}`;
+    const address = this.addressOf(query);
     return this.answers.get(address, () => this.api.reply(address, (raw) => (raw as { article?: Article | null }).article ?? null));
   }
 
   ofArtist = (artist: string) => this.ask(`artist=${encodeURIComponent(artist)}`);
   ofGenre = (genre: string) => this.ask(`genre=${encodeURIComponent(genre)}`);
 
-  // Called with the address of each subject whose whole answer arrived after a partial one. Returns the way to stop.
-  listen(listener: (key: string) => void): () => void {
-    return this.answers.listen(listener);
+  // Calls again when the whole answer about this act or genre arrives after a partial one was given (see Answers).
+  // Returns the way to stop.
+  whenArtist = (artist: string, again: () => void) => this.whenWhole(`artist=${encodeURIComponent(artist)}`, again);
+  whenGenre = (genre: string, again: () => void) => this.whenWhole(`genre=${encodeURIComponent(genre)}`, again);
+
+  private whenWhole(query: string, again: () => void): () => void {
+    const mine = this.addressOf(query);
+    return this.answers.listen((key) => {
+      if (key === mine) again();
+    });
+  }
+
+  private addressOf(query: string): string {
+    return `metadata/article?${query}&languages=${encodeURIComponent(this.languages())}`;
   }
 }

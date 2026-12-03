@@ -2,9 +2,17 @@
   // What is known about an act or a genre: the lead of its article, shown in full, with where it came from.
   import type { Article } from '../../library/articles';
   import { text } from '../../strings/loc';
+  import { readWhole } from '../whole';
   import RecordSpinner from './RecordSpinner.svelte';
 
-  let { heading, load, failed }: { heading: string; load: () => Promise<Article | null>; failed?: string } = $props();
+  // again: how to hear that the whole answer arrived after the partial one on screen. The article is read again then
+  // and grows where it stands, without the record turning again.
+  let {
+    heading,
+    load,
+    again,
+    failed,
+  }: { heading: string; load: () => Promise<Article | null>; again: (load: () => void) => () => void; failed?: string } = $props();
 
   let article = $state.raw<Article | null>(null);
   let refused = $state(false);
@@ -12,26 +20,23 @@
   let asking = $state(true);
 
   $effect(() => {
-    const asked = load();
-    let current = true;
+    const reading = load;
+    const hear = again;
     article = null;
     refused = false;
     asking = true;
-    asked.then(
+    return readWhole(
+      reading,
+      hear,
       (found) => {
-        if (!current) return;
         article = found;
         asking = false;
       },
       () => {
-        if (!current) return;
         refused = true;
         asking = false;
       },
     );
-    return () => {
-      current = false;
-    };
   });
 </script>
 

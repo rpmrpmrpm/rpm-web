@@ -224,13 +224,14 @@ describe('where the words come from', () => {
     expect(api.reply).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the words of a partial answer, keeps the whole one its re-ask brings, and tells the listeners', async () => {
+  it('shows the words of a partial answer, keeps the whole one its re-ask brings, and tells the screens that show this record', async () => {
     const api = fake(() => null, () => []);
     const first = waiting(['[00:01.00]part'].map(parseSheet));
     api.reply.mockImplementationOnce(async () => first.reply as never);
     const lyrics = new Lyrics(api as never);
     const told: string[] = [];
-    lyrics.listen((key) => told.push(key));
+    lyrics.whenWhole(track(), () => told.push('mine'));
+    lyrics.whenWhole({ ...track(), rpmId: 'other' }, () => told.push('other'));
 
     expect((await lyrics.of(track())).lines[0]!.text).toBe('part');
     first.settle(whole(['[00:01.00]whole'].map(parseSheet)));
@@ -238,7 +239,7 @@ describe('where the words come from', () => {
 
     expect((await lyrics.of(track())).lines[0]!.text).toBe('whole');
     expect(api.reply).toHaveBeenCalledTimes(1);
-    expect(told).toEqual([track().rpmId]);
+    expect(told).toEqual(['mine']);
   });
 
   it('keeps no words from an answer that is still partial after its re-ask', async () => {

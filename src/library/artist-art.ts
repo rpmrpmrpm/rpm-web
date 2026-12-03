@@ -47,9 +47,13 @@ export class ArtistArt {
     return shown;
   }
 
-  // Called with the act (trimmed, lower case) whose whole answer arrived after a partial one. Returns the way to stop.
-  listen(listener: (artist: string) => void): () => void {
-    return this.answers.listen(listener);
+  // Calls again when the whole answer about this act arrives after a partial one was given (see Answers). A screen that
+  // shows a picture from the part asks again then and gets the whole one without a request. Returns the way to stop.
+  whenWhole(artist: string, again: () => void): () => void {
+    const mine = keyOf(artist);
+    return this.answers.listen((key) => {
+      if (key === mine) again();
+    });
   }
 
   // The photograph photo found last time, without waiting: null for an act with none, undefined when it is

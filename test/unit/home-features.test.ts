@@ -135,7 +135,8 @@ describe('an act\'s pictures', () => {
     const reply = vi.fn(async () => first.reply);
     const pictures = new ArtistArt({ reply } as never, async (address) => `signed/${address}`);
     const told: string[] = [];
-    pictures.listen((key) => told.push(key));
+    pictures.whenWhole(' MANU CHAO', () => told.push('manu chao'));
+    pictures.whenWhole('Manu', () => told.push('manu'));
 
     expect(await pictures.photo('Manu Chao')).toBe('signed/part.jpg');
     expect(pictures.knownPhoto('Manu Chao')).toBeUndefined();

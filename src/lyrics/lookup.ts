@@ -55,10 +55,12 @@ export class Lyrics {
     return sheet;
   }
 
-  // Called with the rpmId of each record whose whole list of sheets arrived after a partial one. Returns the way to
-  // stop.
-  listen(listener: (rpmId: string) => void): () => void {
-    return this.sheets.listen(listener);
+  // Calls again when the whole list of sheets for this record arrives after a partial one was given (see Answers).
+  // Returns the way to stop.
+  whenWhole(track: CloudTrack, again: () => void): () => void {
+    return this.sheets.listen((rpmId) => {
+      if (rpmId === track.rpmId) again();
+    });
   }
 
   private async choose(track: CloudTrack, sheet: LyricSheet) {

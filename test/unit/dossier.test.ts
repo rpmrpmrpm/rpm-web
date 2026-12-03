@@ -114,12 +114,13 @@ describe('asking about a record', () => {
     expect(one).toEqual({ artist: { name: 'a' }, album: null, artistArticle: null, albumArticle: null });
   });
 
-  it('shows a partial answer, keeps the whole one its re-ask brings, and tells the listeners', async () => {
+  it('shows a partial answer, keeps the whole one its re-ask brings, and tells the screens that show this record', async () => {
     const first = waiting(dossier('part'));
     const reply = vi.fn(async (_address: string) => first.reply);
     const book = new Dossiers({ reply: reply as never }, () => 'en');
     const told: string[] = [];
-    book.listen((key) => told.push(key));
+    book.whenWhole('a', null, 0, () => told.push('a'));
+    book.whenWhole('a', 'other', 0, () => told.push('other'));
 
     expect((await book.of('a', null, 0)).artist?.name).toBe('part');
     // Asked again while the re-ask runs: the part, without a request.
@@ -129,7 +130,7 @@ describe('asking about a record', () => {
 
     expect((await book.of('a', null, 0)).artist?.name).toBe('whole');
     expect(reply).toHaveBeenCalledTimes(1);
-    expect(told).toEqual([reply.mock.calls[0]![0]]);
+    expect(told).toEqual(['a']);
   });
 
   it('keeps nothing from an answer that is still partial after its re-ask', async () => {

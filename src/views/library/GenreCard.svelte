@@ -4,6 +4,8 @@
   import { artistArt } from '../../app';
   import { photoAddress, type GenreArt } from '../../library/genre-art';
   import { albumCount } from '../../strings/counts';
+  import { picture as crossing } from '../picture';
+  import { alreadyWhole, readWhole } from '../whole';
   import { seen } from './seen';
   import GenreMark from './GenreMark.svelte';
 
@@ -19,16 +21,27 @@
     if (photo !== undefined) picture = photo ?? (art ? photoAddress(art) : null);
   });
 
-  async function arrive() {
-    const photo = act ? await artistArt.photo(act) : null;
-    picture = photo ?? (art ? photoAddress(art) : null);
+  // Read when the card comes into view, and again when the whole answer arrives after a partial one: a photograph
+  // that changes cross-fades.
+  let reading: (() => void) | null = null;
+
+  function arrive() {
+    const shownAct = act;
+    reading?.();
+    reading = readWhole(
+      async () => (shownAct ? await artistArt.photo(shownAct) : null),
+      shownAct ? (again) => artistArt.whenWhole(shownAct, again) : alreadyWhole,
+      (photo) => (picture = photo ?? (art ? photoAddress(art) : null)),
+    );
   }
+
+  $effect(() => () => reading?.());
 
   const height = $derived(art ? Math.min(28, 72 / art.aspect / 1.3) : 28);
 </script>
 
 <button class="card" style:--colour={art?.colour ?? '#30343c'} class:frost={art?.finish === 'frost'} title={albumCount(albums)} use:seen={arrive} onclick={onOpen}>
-  {#if picture}<img src={picture} alt="" />{/if}
+  {#if picture}<img use:crossing={picture} alt="" />{/if}
   <span class="across"></span>
   <span class="down"></span>
   <span class="name" style:height="{height}%" style:aspect-ratio={art?.aspect ?? 'auto'}><GenreMark {art} {name} /></span>

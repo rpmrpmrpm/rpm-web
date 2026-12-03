@@ -27,12 +27,13 @@ describe('articles', () => {
   });
 
   // No article in a partial answer is not "no article".
-  it('keeps the whole answer a re-ask brings after a partial one, and tells the listeners', async () => {
+  it('keeps the whole answer a re-ask brings after a partial one, and tells the screens that show this subject', async () => {
     const first = waiting<Article | null>(null);
     const reply = vi.fn(async () => first.reply);
     const articles = new Articles({ reply } as never, () => 'en');
     const told: string[] = [];
-    articles.listen((key) => told.push(key));
+    articles.whenGenre('Jazz', () => told.push('genre'));
+    articles.whenArtist('Jazz', () => told.push('artist'));
 
     expect(await articles.ofGenre('Jazz')).toBeNull();
     first.settle(whole(article('Jazz')));
@@ -40,6 +41,6 @@ describe('articles', () => {
 
     expect((await articles.ofGenre('Jazz'))?.title).toBe('Jazz');
     expect(reply).toHaveBeenCalledTimes(1);
-    expect(told).toEqual(['metadata/article?genre=Jazz&languages=en']);
+    expect(told).toEqual(['genre']);
   });
 });

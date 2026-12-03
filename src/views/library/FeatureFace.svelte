@@ -35,6 +35,9 @@
 </script>
 
 <script lang="ts">
+  import { picture } from '../picture';
+  import { readWhole } from '../whole';
+
   let { album, kicker }: { album: CloudAlbum; kicker: string } = $props();
 
   let photo = $state<string | null>(null);
@@ -50,11 +53,17 @@
     photo = knownPhoto;
     arrived = knownPhoto !== null;
     sleeve = knownSleeve;
-    void artistArt.photo(wanted.artist).then((address) => {
-      if (!current || address === knownPhoto) return;
-      arrived = false;
-      photo = address;
-    });
+    // A photograph from a partial answer is shown, and the whole answer's photograph takes its place when it arrives.
+    // A photograph that has been drawn cross-fades to the new one. The first one fades in once it has loaded.
+    const stop = readWhole(
+      () => artistArt.photo(wanted.artist),
+      (again) => artistArt.whenWhole(wanted.artist, again),
+      (address) => {
+        if (address === photo) return;
+        if (!photo) arrived = false;
+        photo = address;
+      },
+    );
     void covers.url(wanted, 256).then((address) => {
       if (!current) return;
       keep(wanted.key, { sleeve: address });
@@ -62,6 +71,7 @@
     });
     return () => {
       current = false;
+      stop();
     };
   });
 </script>
@@ -71,7 +81,7 @@
   {#if photo}<img
       class="photo"
       class:arrived
-      src={photo}
+      use:picture={photo}
       alt=""
       onload={() => {
         arrived = true;

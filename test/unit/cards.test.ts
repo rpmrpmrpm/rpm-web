@@ -51,12 +51,13 @@ describe('the conductor and the label', () => {
   });
 
   // "Nobody" in a partial answer is not an answer yet: the card comes with the re-ask.
-  it('keeps the whole answer a re-ask brings after a partial one, and tells the listeners', async () => {
+  it('keeps the whole answer a re-ask brings after a partial one, and tells the screens that show this card', async () => {
     const first = waiting<LabelCard | null>(null);
     const reply = vi.fn(async () => first.reply);
     const cards = new EncyclopediaCards({ reply } as never, () => 'en');
     const told: string[] = [];
-    cards.listen((key) => told.push(key));
+    cards.whenWhole('label', ' Blue Note', () => told.push('label'));
+    cards.whenWhole('conductor', 'Blue Note', () => told.push('conductor'));
 
     expect(await cards.label('Blue Note')).toBeNull();
     first.settle(whole({ ...label('1939', null), name: 'Blue Note' }));
@@ -64,7 +65,7 @@ describe('the conductor and the label', () => {
 
     expect((await cards.label('Blue Note'))?.name).toBe('Blue Note');
     expect(reply).toHaveBeenCalledTimes(1);
-    expect(told).toEqual(['metadata/label?name=Blue%20Note&languages=en']);
+    expect(told).toEqual(['label']);
   });
 });
 

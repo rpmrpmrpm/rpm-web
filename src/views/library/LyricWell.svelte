@@ -7,6 +7,7 @@
   import { EMPTY_SHEET, isSynced, isWordless, lineAt, type LyricSheet } from '../../lyrics/sheet';
   import { now } from '../../state.svelte';
   import { text } from '../../strings/loc';
+  import { readWhole } from '../whole';
 
   let { track }: { track: CloudTrack } = $props();
 
@@ -17,20 +18,20 @@
   let scroller = $state<HTMLElement | null>(null);
   let picker = $state<HTMLInputElement | null>(null);
 
+  // Words from a partial answer are shown, and the whole answer's words take their place when it arrives.
   $effect(() => {
     const wanted = track;
-    let current = true;
     sheet = EMPTY_SHEET;
     asked = false;
     note = '';
-    void lyrics.of(wanted).then((found) => {
-      if (!current) return;
-      sheet = found;
-      asked = true;
-    });
-    return () => {
-      current = false;
-    };
+    return readWhole(
+      () => lyrics.of(wanted),
+      (again) => lyrics.whenWhole(wanted, again),
+      (found) => {
+        sheet = found;
+        asked = true;
+      },
+    );
   });
 
   // A break gets no row, and the well closes over it. A rest maps back to the row before it, so the last words

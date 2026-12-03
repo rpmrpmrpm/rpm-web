@@ -8,6 +8,8 @@
   import { albumsByKey } from '../../library/walls';
   import { library, room } from '../../state.svelte';
   import { text } from '../../strings/loc';
+  import { picture } from '../picture';
+  import { readWhole } from '../whole';
   import AlbumDetail from './AlbumDetail.svelte';
   import ArticleBlock from './ArticleBlock.svelte';
   import Shelf from './Shelf.svelte';
@@ -20,22 +22,45 @@
   let logo = $state<string | null>(null);
   let opened = $state.raw<CloudAlbum | null>(null);
 
+  // The photographs and the logo. Read again when the whole answer arrives after a partial one: the photograph on
+  // screen keeps its place in the new list, and a picture that changes cross-fades.
   $effect(() => {
     const name = artist.name;
-    let current = true;
     photos = [];
     at = 0;
     logo = null;
-    void artistArt.photos(name).then((found) => {
-      if (current) photos = found.filter((address) => address !== null);
-    });
-    void artistArt.logo(name).then((address) => {
-      if (current) logo = address;
-    });
+    const hear = (again: () => void) => artistArt.whenWhole(name, again);
+    const stopPhotos = readWhole(
+      () => artistArt.photos(name),
+      hear,
+      (found) => {
+        const next = found.filter((address) => address !== null);
+        const showing = photos[at];
+        photos = next;
+        at = Math.max(0, showing ? next.indexOf(showing) : 0);
+      },
+    );
+    // The logo takes the place of the name once it can be drawn, so the corner is never empty.
+    const stopLogo = readWhole(
+      async () => {
+        const address = await artistArt.logo(name);
+        if (address) await decoded(address);
+        return address;
+      },
+      hear,
+      (address) => (logo = address),
+    );
     return () => {
-      current = false;
+      stopPhotos();
+      stopLogo();
     };
   });
+
+  function decoded(address: string): Promise<void> {
+    const image = new Image();
+    image.src = address;
+    return image.decode().catch(() => {});
+  }
 
   const held = $derived(albumsByKey(library.albums));
   const recordsOf = (keys: readonly string[]) => keys.flatMap((key) => held.get(key) ?? []);
@@ -68,8 +93,8 @@
 <div class="page">
   <aside>
     <div class="photo">
-      {#if photos[at]}<img src={photos[at]} alt="" />{/if}
-      {#if logo}<img class="logo" src={logo} alt={artist.name} />{:else}<h2>{artist.name}</h2>{/if}
+      {#if photos[at]}<img use:picture={photos[at]} alt="" />{/if}
+      {#if logo}<img class="logo" use:picture={logo} alt={artist.name} />{:else}<h2>{artist.name}</h2>{/if}
       <button class="back-key back" title={text('Artists_Back')} aria-label={text('Artists_Back')} onclick={onBack}><i class="icon">{icons.backArrow}</i></button>
       {#if photos.length > 1}
         <div class="steps">
@@ -80,7 +105,7 @@
     </div>
     <button class="play-all" onclick={() => player.play(songs, 0, { inAlbumOrder: false })}><i class="icon">{icons.play}</i>{text('Home_PlayAllTracks')}</button>
     {#key artist.name}
-      <ArticleBlock heading={text('TrackInfo_AboutArtist')} load={() => articles.ofArtist(artist.name)} />
+      <ArticleBlock heading={text('TrackInfo_AboutArtist')} load={() => articles.ofArtist(artist.name)} again={(load) => articles.whenArtist(artist.name, load)} />
     {/key}
   </aside>
 

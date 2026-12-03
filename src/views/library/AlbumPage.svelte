@@ -6,6 +6,7 @@
   import type { CloudAlbum } from '../../library/albums';
   import { askAbout, type Dossier } from '../../library/dossier';
   import { text } from '../../strings/loc';
+  import { readWhole } from '../whole';
   import AboutCards from './AboutCards.svelte';
   import RecordSpinner from './RecordSpinner.svelte';
   import AlbumDetail from './AlbumDetail.svelte';
@@ -23,23 +24,27 @@
     void covers.url(wanted, 1024).then((url) => {
       if (current) sleeve = url;
     });
-    known = null;
-    const about = wanted.tracks[0] ? askAbout(wanted.tracks[0]) : null;
-    asking = !!about;
-    if (about)
-      dossiers.of(about, wanted.album, wanted.tracks.length).then(
-        (answer) => {
-          if (!current) return;
-          known = answer;
-          asking = false;
-        },
-        () => {
-          if (current) asking = false;
-        },
-      );
     return () => {
       current = false;
     };
+  });
+
+  // The papers. A partial answer is shown at once, and the whole one grows the cards where they stand.
+  $effect(() => {
+    const wanted = album;
+    const about = wanted.tracks[0] ? askAbout(wanted.tracks[0]) : null;
+    known = null;
+    asking = !!about;
+    if (!about) return;
+    return readWhole(
+      () => dossiers.of(about, wanted.album, wanted.tracks.length),
+      (again) => dossiers.whenWhole(about, wanted.album, wanted.tracks.length, again),
+      (answer) => {
+        known = answer;
+        asking = false;
+      },
+      () => (asking = false),
+    );
   });
 </script>
 

@@ -141,7 +141,7 @@ export class Dossiers {
   // A failure throws, for the pane to say nothing rather than "nothing is known", and is asked again next time. A
   // partial answer is given at once; the whole one its re-ask brings is told to the listeners (see Answers).
   of(artist: string, album: string | null, tracks: number): Promise<Dossier> {
-    const address = `metadata/dossier?artist=${encodeURIComponent(artist)}&album=${encodeURIComponent(album ?? '')}&tracks=${tracks}&languages=${encodeURIComponent(this.languages())}`;
+    const address = this.addressOf(artist, album, tracks);
     return this.answers.get(address, () =>
       this.api.reply(address, (raw) => {
         const said = raw as Partial<Dossier>;
@@ -150,8 +150,16 @@ export class Dossiers {
     );
   }
 
-  // Called with the address of each record whose whole answer arrived after a partial one. Returns the way to stop.
-  listen(listener: (key: string) => void): () => void {
-    return this.answers.listen(listener);
+  // Calls again when the whole answer about this record arrives after a partial one was given (see Answers). Returns the
+  // way to stop.
+  whenWhole(artist: string, album: string | null, tracks: number, again: () => void): () => void {
+    const mine = this.addressOf(artist, album, tracks);
+    return this.answers.listen((key) => {
+      if (key === mine) again();
+    });
+  }
+
+  private addressOf(artist: string, album: string | null, tracks: number): string {
+    return `metadata/dossier?artist=${encodeURIComponent(artist)}&album=${encodeURIComponent(album ?? '')}&tracks=${tracks}&languages=${encodeURIComponent(this.languages())}`;
   }
 }

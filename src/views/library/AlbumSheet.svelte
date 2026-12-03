@@ -9,6 +9,7 @@
   import { library, room } from '../../state.svelte';
   import { text } from '../../strings/loc';
   import { menuOn } from '../menu/menu.svelte';
+  import { readWhole } from '../whole';
   import AboutCards from './AboutCards.svelte';
   import RecordSpinner from './RecordSpinner.svelte';
   import AlbumTracks from './AlbumTracks.svelte';
@@ -34,26 +35,30 @@
     const wanted = album;
     let current = true;
     sleeve = null;
-    known = null;
     void covers.url(wanted, 512).then((url) => {
       if (current) sleeve = url;
     });
-    const about = wanted.tracks[0] ? askAbout(wanted.tracks[0]) : null;
-    asking = !!about;
-    if (about)
-      dossiers.of(about, wanted.album, wanted.tracks.length).then(
-        (answer) => {
-          if (!current) return;
-          known = answer;
-          asking = false;
-        },
-        () => {
-          if (current) asking = false;
-        },
-      );
     return () => {
       current = false;
     };
+  });
+
+  // The papers. A partial answer is shown at once, and the whole one grows the cards where they stand.
+  $effect(() => {
+    const wanted = album;
+    const about = wanted.tracks[0] ? askAbout(wanted.tracks[0]) : null;
+    known = null;
+    asking = !!about;
+    if (!about) return;
+    return readWhole(
+      () => dossiers.of(about, wanted.album, wanted.tracks.length),
+      (again) => dossiers.whenWhole(about, wanted.album, wanted.tracks.length, again),
+      (answer) => {
+        known = answer;
+        asking = false;
+      },
+      () => (asking = false),
+    );
   });
 
   $effect(() => {

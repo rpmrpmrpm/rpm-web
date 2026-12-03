@@ -87,6 +87,9 @@ export function activeOf(card: LabelCard): { key: string; values: string[] } | n
   return null;
 }
 
+// The two kinds of card, by the route that answers for them.
+type Route = 'conductor' | 'label';
+
 export class EncyclopediaCards {
   private readonly answers = new Answers<unknown>();
 
@@ -98,9 +101,13 @@ export class EncyclopediaCards {
   // One question per name and language for the visit: an opera credits its conductor on every track. A failure
   // throws, for the pane to show no card rather than "nobody", and is asked again next time. A partial answer is
   // given at once; the whole one its re-ask brings is told to the listeners (see Answers).
-  private ask<T>(route: string, name: string, read: (raw: unknown) => T): Promise<T> {
-    const address = `metadata/${route}?name=${encodeURIComponent(name.trim())}&languages=${encodeURIComponent(this.languages())}`;
+  private ask<T>(route: Route, name: string, read: (raw: unknown) => T): Promise<T> {
+    const address = this.addressOf(route, name);
     return this.answers.get(address, () => this.api.reply<unknown>(address, read)) as Promise<T>;
+  }
+
+  private addressOf(route: Route, name: string): string {
+    return `metadata/${route}?name=${encodeURIComponent(name.trim())}&languages=${encodeURIComponent(this.languages())}`;
   }
 
   // The conductor a credit names, or null where nobody who conducts goes by that name.
@@ -113,8 +120,12 @@ export class EncyclopediaCards {
     return this.ask('label', tag, (raw) => (raw as { label?: LabelCard | null }).label ?? null);
   }
 
-  // Called with the address of each name whose whole answer arrived after a partial one. Returns the way to stop.
-  listen(listener: (key: string) => void): () => void {
-    return this.answers.listen(listener);
+  // Calls again when the whole answer about this name arrives after a partial one was given (see Answers). Returns the
+  // way to stop.
+  whenWhole(route: Route, name: string, again: () => void): () => void {
+    const mine = this.addressOf(route, name);
+    return this.answers.listen((key) => {
+      if (key === mine) again();
+    });
   }
 }

@@ -769,3 +769,62 @@ test('on a phone the words stand in place of the sleeve, and Track info opens fr
   assert.deepEqual(problems, []);
   await page.close();
 });
+
+// The catalogue answers at once with part of an answer, and the whole one comes with the one re-ask after Retry-After.
+// A screen shows the part, and takes the whole one where it stands: a photograph cross-fades, an article appears.
+test('the artist wall and an artist page take the whole answer when the re-ask brings it', async () => {
+  const { page, problems } = await open();
+  const square = (colour) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="36"><rect width="64" height="36" fill="${colour}"/></svg>`)}`;
+  const PART = square('#a03020');
+  const WHOLE = square('#2050a0');
+  const asked = new Map();
+  const partial = { 'X-RPM-Partial': '1', 'Retry-After': '1' };
+  const json = (route, body, headers = {}) => route.fulfill({ status: 200, contentType: 'application/json', headers, body: JSON.stringify(body) });
+  // Whether this is the first time this question is asked: the first answer is partial, the re-ask's is whole.
+  const first = (route, about) => {
+    const key = `${new URL(route.request().url()).pathname}:${about}`;
+    asked.set(key, (asked.get(key) ?? 0) + 1);
+    return asked.get(key) === 1;
+  };
+  await page.route(`${site}/api/artwork?*`, (route) => {
+    const part = first(route, new URL(route.request().url()).searchParams.get('artist'));
+    return json(route, { cover: null, backgrounds: [part ? 'https://pictures.test/part.jpg' : 'https://pictures.test/whole.jpg'], thumbs: [], logo: null }, part ? partial : {});
+  });
+  await page.route(`${site}/api/artwork/fetch`, (route) => json(route, { url: route.request().postDataJSON().url.endsWith('part.jpg') ? PART : WHOLE }));
+  await page.route(`${site}/api/metadata/article?*`, (route) => {
+    const name = new URL(route.request().url()).searchParams.get('artist');
+    const part = first(route, name);
+    return json(route, { article: part ? null : { title: `Whole ${name}`, text: 'One paragraph.', url: 'https://en.wikipedia.org/wiki/X', language: 'en' } }, part ? partial : {});
+  });
+  // Every picture the tiles show, and every copy of an old picture that is put over a new one.
+  await page.evaluate(() => {
+    window.shown = new Set();
+    window.copies = 0;
+    new MutationObserver((changes) => {
+      for (const change of changes) {
+        const target = change.target;
+        if (change.type === 'attributes' && target instanceof HTMLImageElement && target.closest('.tile')) window.shown.add(target.src);
+        for (const node of change.addedNodes ?? []) {
+          if (!(node instanceof HTMLImageElement)) continue;
+          if (node.getAttribute('aria-hidden') === 'true') window.copies++;
+          else if (node.closest('.tile') && node.src) window.shown.add(node.src);
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  });
+
+  await rail(page, 'Artists');
+  await page.waitForSelector('.tile img');
+  await page.waitForFunction((whole) => [...document.querySelectorAll('.tile img:not([aria-hidden])')].every((img) => img.src === whole), WHOLE, { timeout: 8000 });
+  assert.ok(await page.evaluate((part) => window.shown.has(part), PART), 'the tiles showed the partial answer first');
+  assert.ok(await page.evaluate(() => window.copies > 0), 'the old photograph was put over the new one and faded');
+  await page.waitForFunction(() => !document.querySelector('.tile img[aria-hidden]'));
+
+  // The page shows the whole answer, which is held now, and its article arrives in place after the partial one.
+  await page.click('strong:text-is("Portishead")');
+  await page.waitForFunction((whole) => document.querySelector('.photo > img:not(.logo)')?.src === whole, WHOLE);
+  await page.waitForSelector('strong:text-is("Whole Portishead")', { timeout: 8000 });
+  assert.equal(asked.get('/api/metadata/article:Portishead'), 2, 'the article was asked once and re-asked once');
+  assert.deepEqual(problems, []);
+  await page.close();
+});

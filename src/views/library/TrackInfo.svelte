@@ -10,6 +10,8 @@
   import type { TagSet } from '../../library/tag-fields';
   import { library, now } from '../../state.svelte';
   import { text } from '../../strings/loc';
+  import { picture } from '../picture';
+  import { readWhole } from '../whole';
   import { asked } from './record-menu.svelte';
   import Heart from './Heart.svelte';
   import LyricWell from './LyricWell.svelte';
@@ -54,52 +56,41 @@
   // Whether the pictures are still being fetched: a record turns in the pane's top corner while they are.
   let picturesAsked = $state(false);
 
+  // A photograph from a partial answer is shown, and the whole answer's photograph cross-fades over it.
   $effect(() => {
     const name = about;
-    let current = true;
     photo = null;
     picturesAsked = !!name;
-    if (name) {
-      void artistArt.photo(name).then(
-        (url) => {
-          if (!current) return;
-          photo = url;
-          picturesAsked = false;
-        },
-        () => {
-          if (current) picturesAsked = false;
-        },
-      );
-    }
-    return () => {
-      current = false;
-    };
+    if (!name) return;
+    return readWhole(
+      () => artistArt.photo(name),
+      (again) => artistArt.whenWhole(name, again),
+      (url) => {
+        photo = url;
+        picturesAsked = false;
+      },
+      () => (picturesAsked = false),
+    );
   });
 
   // The papers: the act and the record. They are asked again only when the act or the record changes, not on
-  // every track of a record. The conductor and the label of the record go with them (below).
+  // every track of a record. The conductor and the label of the record go with them (below). A partial answer is
+  // shown at once, and the whole one grows the cards where they stand.
   $effect(() => {
     const name = about;
     const record = track?.album ?? null;
     const count = tracks;
-    let current = true;
     dossier = name ? undefined : null;
     conductor = null;
     label = null;
     picked = null;
-    if (name) {
-      dossiers.of(name, record, count).then(
-        (found) => {
-          if (current) dossier = found;
-        },
-        () => {
-          if (current) dossier = null;
-        },
-      );
-    }
-    return () => {
-      current = false;
-    };
+    if (!name) return;
+    return readWhole(
+      () => dossiers.of(name, record, count),
+      (again) => dossiers.whenWhole(name, record, count, again),
+      (found) => (dossier = found),
+      () => (dossier = null),
+    );
   });
 
   // The track's own tags, from its sidecar: the credits, and the conductor and the label they name. Kept with the
@@ -112,28 +103,39 @@
   $effect(() => {
     const playing = track;
     let current = true;
+    let stopCards: (() => void) | null = null;
     if (!playing) return;
     cardsAsked = true;
     void remoteTags
       .of(playing.rpmId)
       .catch(() => null)
-      .then(async (sidecar) => {
+      .then((sidecar) => {
         if (!current) return;
         credited = { rpmId: playing.rpmId, sidecar };
         const credit = sidecarText(sidecar, 'Conductor');
         const tag = sidecarText(sidecar, 'Publisher');
-        // A card that cannot be found or fetched is no card: the papers go up without it.
-        const [who, house] = await Promise.all([
-          credit ? encyclopediaCards.conductor(credit).catch(() => null) : null,
-          tag ? encyclopediaCards.label(tag).catch(() => null) : null,
-        ]);
-        if (!current) return;
-        conductor = who;
-        label = house;
-        cardsAsked = false;
+        // A card that cannot be found or fetched is no card: the papers go up without it. A card from a partial
+        // answer is shown, and both are read again when the whole answer about either arrives.
+        stopCards = readWhole(
+          () =>
+            Promise.all([
+              credit ? encyclopediaCards.conductor(credit).catch(() => null) : null,
+              tag ? encyclopediaCards.label(tag).catch(() => null) : null,
+            ]),
+          (again) => {
+            const stops = [credit ? encyclopediaCards.whenWhole('conductor', credit, again) : null, tag ? encyclopediaCards.whenWhole('label', tag, again) : null];
+            return () => stops.forEach((stop) => stop?.());
+          },
+          ([who, house]) => {
+            conductor = who;
+            label = house;
+            cardsAsked = false;
+          },
+        );
       });
     return () => {
       current = false;
+      stopCards?.();
     };
   });
 
@@ -156,19 +158,13 @@
   $effect(() => {
     const name = about;
     const part = page && !page.whole ? page.title : null;
-    let current = true;
     if (!name || !part) return;
-    dossiers.of(name, part, 0).then(
-      (found) => {
-        if (current) partPapers = { title: part, dossier: found };
-      },
-      () => {
-        if (current) partPapers = { title: part, dossier: null };
-      },
+    return readWhole(
+      () => dossiers.of(name, part, 0),
+      (again) => dossiers.whenWhole(name, part, 0, again),
+      (found) => (partPapers = { title: part, dossier: found }),
+      () => (partPapers = { title: part, dossier: null }),
     );
-    return () => {
-      current = false;
-    };
   });
 
   // What the cards show: the act from the record's papers, and the record from the page's.
@@ -187,7 +183,7 @@
 
 <div class="sheet" class:compact>
   {#if photo}
-    <img class="wash" src={photo} alt="" />
+    <img class="wash" use:picture={photo} alt="" />
   {/if}
   <h2 class="heading">{text('TrackInfo_PaneTitle')}</h2>
   {#if track && picturesAsked}<div class="picture-busy"><RecordSpinner size={34} /></div>{/if}
@@ -197,7 +193,7 @@
       <div class="hero" class:withPhoto={photo}>
         {#if photo}
           <div class="photo">
-            <img src={photo} alt="" />
+            <img use:picture={photo} alt="" />
           </div>
         {/if}
         <div class="foot" style:margin-top={photo ? `${SLEEVE_DROP - SLEEVE}px` : undefined}>

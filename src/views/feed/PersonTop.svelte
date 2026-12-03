@@ -10,6 +10,8 @@
   import { badgeOf } from '../../social/badges';
   import { grouped, monthAndYear } from '../../social/written';
   import { text } from '../../strings/loc';
+  import { picture } from '../picture';
+  import { alreadyWhole, readWhole } from '../whole';
   import BadgePill from './BadgePill.svelte';
   import Face from './Face.svelte';
   import { songLine } from './parts';
@@ -20,23 +22,14 @@
 
   // The uploaded banner, or the photo of the artist the person is playing when they chose that. Nothing playing
   // leaves the plate plain, as on the phones.
+  // The artist's photo from a partial answer is shown, and the whole one takes its place when it arrives.
   $effect(() => {
     const shown = person;
-    let current = true;
     banner = null;
-    const found = shown.bannerFollowsListening
-      ? shown.listening?.artist
-        ? artistArt.photo(shown.listening.artist)
-        : Promise.resolve(null)
-      : shown.hasBanner
-        ? faces.banner(shown.userId, shown.bannerUpdatedAt)
-        : Promise.resolve(null);
-    void found.then((url) => {
-      if (current) banner = url;
-    });
-    return () => {
-      current = false;
-    };
+    const act = shown.bannerFollowsListening ? (shown.listening?.artist ?? null) : null;
+    if (act) return readWhole(() => artistArt.photo(act), (again) => artistArt.whenWhole(act, again), (url) => (banner = url));
+    if (shown.bannerFollowsListening || !shown.hasBanner) return;
+    return readWhole(() => faces.banner(shown.userId, shown.bannerUpdatedAt), alreadyWhole, (url) => (banner = url));
   });
 
   const badge = $derived(badgeOf(person.badge));
@@ -53,7 +46,7 @@
 
 <div class="top">
   <div class="plates">
-    <div class="banner">{#if banner}<img src={banner} alt="" />{/if}</div>
+    <div class="banner">{#if banner}<img use:picture={banner} alt="" />{/if}</div>
     <span class="photo">
       <Face userId={person.userId} hasAvatar={person.hasAvatar} stamp={person.avatarUpdatedAt} name={person.displayName} size={120} ring={person.supporter ? 'gold' : 'plain'} />
     </span>
@@ -89,6 +82,7 @@
   }
 
   .banner {
+    position: relative;
     height: 150px;
     overflow: hidden;
     border-radius: 12px;

@@ -8,6 +8,7 @@
   import LyricView from '../library/LyricView.svelte';
   import TrackInfo from '../library/TrackInfo.svelte';
   import { EMPTY_SHEET, isSynced, type LyricSheet } from '../../lyrics/sheet';
+  import { readWhole } from '../whole';
   import Equalizer from './Equalizer.svelte';
   import SeekBar from './SeekBar.svelte';
 
@@ -40,13 +41,11 @@
     const track = now.track;
     sheet = EMPTY_SHEET;
     if (!track) return;
-    let current = true;
-    void lyrics.of(track).then((found) => {
-      if (current) sheet = found;
-    });
-    return () => {
-      current = false;
-    };
+    return readWhole(
+      () => lyrics.of(track),
+      (again) => lyrics.whenWhole(track, again),
+      (found) => (sheet = found),
+    );
   });
 </script>
 

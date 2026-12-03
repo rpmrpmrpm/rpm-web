@@ -78,7 +78,7 @@
     <div class="columns">
     <aside>
       {#key open.name}
-        <ArticleBlock heading={text('Genres_About')} load={() => articles.ofGenre(open.name)} failed={text('Genres_AboutUnavailable')} />
+        <ArticleBlock heading={text('Genres_About')} load={() => articles.ofGenre(open.name)} again={(load) => articles.whenGenre(open.name, load)} failed={text('Genres_AboutUnavailable')} />
       {/key}
     </aside>
 
