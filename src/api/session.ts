@@ -66,6 +66,9 @@ function browserEnvironment(onSignedOutElsewhere: () => void): Environment {
   };
 }
 
+// The longest sign-out waits for what is said on the way out.
+const LEAVING_MS = 2000;
+
 const SIGN_UP_REFUSALS: Record<string, string> = {
   already_registered: 'SignUp_AlreadyRegistered',
   social_account: 'SignUp_SocialAccount',
@@ -96,6 +99,7 @@ export class Session implements TokenSource {
   private expiresAt = 0;
   private refreshing: Promise<string | null> | null = null;
   private readonly listeners = new Set<() => void>();
+  private readonly leaving = new Set<() => Promise<void>>();
   private readonly environment: Environment;
 
   constructor(
@@ -108,6 +112,13 @@ export class Session implements TokenSource {
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  // Something to say to the service on the way out of the account, while the token still works: the online dot is
+  // cleared this way. Sign-out waits for these, but for no longer than LEAVING_MS.
+  onLeaving(listener: () => Promise<void>): () => void {
+    this.leaving.add(listener);
+    return () => this.leaving.delete(listener);
   }
 
   private set(state: SessionState) {
@@ -404,6 +415,10 @@ export class Session implements TokenSource {
   // The session ends here at once. The service is told as well, and a failure there does not keep
   // anyone signed in.
   async signOut(): Promise<void> {
+    if (this.user) {
+      const said = Promise.allSettled([...this.leaving].map((listener) => listener()));
+      await Promise.race([said, this.environment.wait(LEAVING_MS)]);
+    }
     this.forget();
     this.environment.announce();
     try {

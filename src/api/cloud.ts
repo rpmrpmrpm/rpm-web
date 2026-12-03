@@ -1,6 +1,7 @@
 // The cloud library.
 
 import type { Api } from './http';
+import type { ListPlaysEntry } from '../library/list-plays';
 import type { CloudListen, PlaysEntry, PlaysRow } from '../library/plays';
 import { readPage, readQuota, readStream, type CloudPage, type CloudQuota, type CloudStream, type CloudTrack } from './wire';
 
@@ -39,6 +40,11 @@ export class CloudClient {
 
   async sendTrackPlays(deviceId: string, tracks: PlaysEntry[]): Promise<void> {
     await this.api.call('cloud/track-plays', { method: 'PUT', body: { deviceId, tracks } });
+  }
+
+  // This browser's totals for a batch of lists, at most 200. See list-plays.ts.
+  async sendListPlays(deviceId: string, lists: ListPlaysEntry[]): Promise<void> {
+    await this.api.call('cloud/list-plays', { method: 'PUT', body: { deviceId, lists } });
   }
 
   // A batch of this browser's listens for the store's listening log, at most 500.

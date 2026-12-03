@@ -13,7 +13,10 @@
   import Window from '../import/Window.svelte';
   import FeedbackWindow from '../profile/FeedbackWindow.svelte';
   import Settings from '../profile/Settings.svelte';
+  import FeedAsking from '../feed/FeedAsking.svelte';
+  import { feed } from '../feed/feed.svelte';
   import FeedPane from '../feed/FeedPane.svelte';
+  import RecommendWindow from '../feed/RecommendWindow.svelte';
   import Library from '../library/Library.svelte';
   import { toWall, type LibraryMode } from '../library/pages.svelte';
   import RecordActions from '../library/RecordActions.svelte';
@@ -341,6 +344,14 @@
 {/if}
 {#if setupAt}
   <Setup opening={setupAt} onDone={setupFinished} />
+{/if}
+<!-- The Feed's windows: Recommend, and over it the question it may ask (words that may offend). Keyed, so a new
+     window starts with an empty note. -->
+{#if feed.recommending}
+  {#key feed.recommending}<RecommendWindow draft={feed.recommending} />{/key}
+{/if}
+{#if feed.asking}
+  {#key feed.asking}<FeedAsking asking={feed.asking} />{/key}
 {/if}
 
 <style>

@@ -12,7 +12,7 @@
   import type { FeedEntry, FeedList } from './feed-list.svelte';
   import HalfStars from './HalfStars.svelte';
   import { quoted } from './parts';
-  import ReviewCover from './ReviewCover.svelte';
+  import FeedCover from './FeedCover.svelte';
   import VoteKeys from './VoteKeys.svelte';
 
   let { page, entry, list, album }: { page: Page; entry: FeedEntry; list: FeedList; album: CloudAlbum | null } = $props();
@@ -30,17 +30,17 @@
     <div class="column">
       {#if list.everyone}
         {#if review.authorDeleted}
-          <span class="author"><Face userId={null} hasAvatar={false} {name} size={32} /><Byline {name} millis={review.createdAt} gold={false} /></span>
+          <span class="author"><Face userId={null} hasAvatar={false} {name} size={32} /><Byline {name} millis={review.createdAt} gold={false} developer={false} /></span>
         {:else}
           <button class="plain author" aria-label={name} onclick={() => feed.openPerson(review.userId)}>
             <Face userId={review.userId} hasAvatar={review.hasAvatar} {name} size={32} />
-            <Byline {name} millis={review.createdAt} gold={review.authorSupporter} />
+            <Byline {name} millis={review.createdAt} gold={review.authorSupporter} developer={review.authorDeveloper} />
           </button>
         {/if}
       {/if}
 
       <div class="record">
-        <ReviewCover {review} edge={140} />
+        <FeedCover artist={review.albumArtist} album={review.albumTitle} edge={140} />
         <div class="head">
           <p class="title">{review.albumTitle}</p>
           <p class="artist">{review.albumYear > 0 ? `${review.albumArtist}, ${review.albumYear}` : review.albumArtist}</p>

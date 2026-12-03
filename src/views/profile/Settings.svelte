@@ -4,14 +4,16 @@
   import { byteSize } from '../../library/bytes';
   import { onDestroy } from 'svelte';
 
-  import { avatarBytes, type Profile } from '../../api/profile';
+  import type { Person } from '../../api/community';
+  import { avatarBytes, type NameOutcome, type Profile } from '../../api/profile';
   import type { DiscogsStatus } from '../../api/session';
   import type { CloudQuota } from '../../api/wire';
-  import { cloud, profiles, session, streamQuality } from '../../app';
+  import { cloud, community, presence, profiles, session, streamQuality } from '../../app';
   import { offerFor, ORIGINAL, settles } from '../../audio/ladder';
   import { BACKDROPS, backdrop, effectiveId } from '../../design/backdrop.svelte';
   import { icons } from '../../design/icons';
   import { crashConsent, setCrashConsent } from '../../report/report';
+  import { displayName } from '../../social/names';
   import { currentLanguage, LANGUAGES, setLanguage, text } from '../../strings/loc';
   import Equalizer from '../deck/Equalizer.svelte';
   import BecomeSupporter from './BecomeSupporter.svelte';
@@ -56,6 +58,50 @@
   };
   profiles.mine().then(showProfile, () => {});
 
+  // The display name changes at most once every two weeks; the first change is free.
+  const nameLocked = $derived(profile ? displayName.locked(profile.displayNameChangedAt, Date.now()) : false);
+  const nameLine = $derived(
+    profile && nameLocked
+      ? text('Profile_NameNextChange', new Date(displayName.nextChangeAt(profile.displayNameChangedAt)).toLocaleDateString(currentLanguage(), { day: 'numeric', month: 'long', year: 'numeric' }))
+      : text('Profile_NameEvery'),
+  );
+
+  const NAME_NOTES: Record<NameOutcome['kind'], string> = {
+    saved: 'Profile_NameSaved',
+    tooSoon: 'Profile_NameTooSoon',
+    notAllowed: 'Profile_NameNotAllowed',
+    invalid: 'Profile_NameInvalid',
+    failed: 'Web_EditFailed',
+  };
+
+  // The switches of the reader's page, from their own profile: the online dot, and a paying supporter's sparkles.
+  let own = $state.raw<Person | null>(null);
+  let switching = $state(false);
+  let switchNote = $state('');
+  community.ownPerson().then(
+    (read) => (own = read),
+    () => {},
+  );
+  const paying = supporter && !user?.tester;
+
+  async function flip(send: () => Promise<Person | null>) {
+    switching = true;
+    switchNote = '';
+    let answer: Person | null;
+    try {
+      answer = await send();
+    } catch {
+      answer = null;
+    }
+    switching = false;
+    if (!answer) {
+      switchNote = text('Web_EditFailed');
+      return;
+    }
+    own = answer;
+    presence.learn(answer.sharesPresence);
+  }
+
   const initial = $derived((profile?.displayName || user?.displayName || user?.email || '?').charAt(0).toUpperCase());
   const shownName = $derived(profile?.displayName || user?.displayName || '');
 
@@ -65,12 +111,8 @@
     nameNote = '';
     const outcome = await profiles.rename(name);
     workingName = false;
-    if (outcome === 'saved') {
-      nameNote = text('Profile_NameSaved');
-      await profiles.mine().then(showProfile, () => {});
-    } else {
-      nameNote = text(outcome === 'taken' ? 'Profile_NameTaken' : outcome === 'invalid' ? 'Profile_NameInvalid' : 'Web_EditFailed');
-    }
+    nameNote = text(NAME_NOTES[outcome.kind]);
+    if (outcome.kind === 'saved') await profiles.mine().then(showProfile, () => {});
   }
 
   async function choosePicture(file: File | undefined) {
@@ -216,9 +258,10 @@
           <form class="named" onsubmit={saveName}>
             <label class="dim" for="display-name">{text('Profile_DisplayName')}</label>
             <div class="row">
-              <input id="display-name" class="field" maxlength="40" bind:value={name} oninput={() => (nameNote = '')} />
-              <button class="glass-button" type="submit" disabled={workingName || name.trim() === profile.displayName || name.trim().length < 2}><i class="icon">{icons.save}</i>{text('Details_Save')}</button>
+              <input id="display-name" class="field" maxlength={displayName.most} disabled={nameLocked} bind:value={name} oninput={() => (nameNote = '')} />
+              <button class="glass-button" type="submit" disabled={nameLocked || workingName || name.trim() === profile.displayName || !displayName.isValid(name.trim())}><i class="icon">{icons.save}</i>{text('Details_Save')}</button>
             </div>
+            <p class="dim">{nameLine}</p>
             {#if nameNote}<p class="dim" role="status">{nameNote}</p>{/if}
           </form>
           <div class="row">
@@ -231,6 +274,20 @@
             {/if}
             {#if pictureNote}<p class="refusal" role="alert">{pictureNote}</p>{/if}
           </div>
+        {/if}
+        {#if own}
+          {@const shown = own}
+          <label class="tick">
+            <input type="checkbox" checked={shown.sharesPresence} disabled={switching} onchange={(event) => { const want = event.currentTarget.checked; event.currentTarget.checked = shown.sharesPresence; void flip(() => community.setSharesPresence(want)); }} />
+            <span>{text('Rpm_Settings_ShowOnline')}<small class="dim">{text('Rpm_Settings_ShowOnlineHint')}</small></span>
+          </label>
+          {#if paying}
+            <label class="tick">
+              <input type="checkbox" checked={shown.glow} disabled={switching} onchange={(event) => { const want = event.currentTarget.checked; event.currentTarget.checked = shown.glow; void flip(() => community.setGlow(want)); }} />
+              <span>{text('Rpm_Settings_ProfileGlow')}<small class="dim">{text('Rpm_Settings_ProfileGlowHint')}</small></span>
+            </label>
+          {/if}
+          {#if switchNote}<p class="refusal" role="alert">{switchNote}</p>{/if}
         {/if}
         <div class="rule"></div>
         <div class="row">
@@ -656,6 +713,12 @@
     gap: 8px;
     align-items: flex-start;
     font-size: 13px;
+  }
+
+  .tick span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
 
   .bar {

@@ -27,8 +27,11 @@
   import { callSign, carriesAds, displayOf, type RadioStation } from '../../radio/station';
   import { onAir } from '../../state.svelte';
   import { text } from '../../strings/loc';
+  import { recommendEntry } from '../library/record-menu.svelte';
   import RecordSpinner from '../library/RecordSpinner.svelte';
+  import { openMenu } from '../menu/menu.svelte';
   import RadioDial from './RadioDial.svelte';
+  import { playable } from './playable';
   import StationLogo from './StationLogo.svelte';
 
   const TYPING_MS = 400;
@@ -85,11 +88,6 @@
     } finally {
       if (!stop.signal.aborted) asking = false;
     }
-  }
-
-  const hlsWorks = new Audio().canPlayType('application/vnd.apple.mpegurl') !== '';
-  function playable(station: RadioStation): boolean {
-    return station.streamUrl.startsWith('https://') && (!station.isHls || hlsWorks);
   }
 
   onMount(() => {
@@ -161,6 +159,14 @@
 
   const isTuned = (station: RadioStation) => onAir.station?.uuid === station.uuid && onAir.wantsToPlay;
   const saveLabel = text('Radio_Save');
+
+  // A right click on a station: Recommend, for a signed-in reader.
+  function stationMenu(event: MouseEvent, station: RadioStation) {
+    const entries = recommendEntry({ kind: 'station', station });
+    if (!entries.length) return;
+    event.preventDefault();
+    openMenu(entries, event.clientX, event.clientY);
+  }
 
   function press(station: RadioStation) {
     if (isTuned(station)) tuner.stop();
@@ -235,7 +241,7 @@
   <ul>
     {#each shown as station (station.uuid)}
       {@const works = playable(station)}
-      <li>
+      <li oncontextmenu={(event) => stationMenu(event, station)}>
         <StationLogo {station} />
         <div class="words">
           <div class="line">

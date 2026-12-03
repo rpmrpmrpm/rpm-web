@@ -1,59 +1,10 @@
 // What the Feed's pages hold, outside the components that draw them, so a page keeps its state while the pane is
-// put away and brought back: a person's page, a post with its replies, the notifications, and the edit page.
+// put away and brought back: a post with its replies, and the notifications. A person's page is PersonView, the edit
+// page EditDraft.
 
-import {
-  LONGEST_PERSON_FEED_PAGE,
-  refused,
-  type Notice,
-  type Person,
-  type Post,
-  type Reply,
-} from '../../api/community';
-import { community, profiles } from '../../app';
-import { BADGE_COLOURS, BADGES } from '../../social/badges';
-import { groundWire, readGround, STANDARD, type Ground } from '../../social/ground';
-import { BANNER, PHOTO, preparedPicture } from '../../social/pictures';
-import { FeedList } from './feed-list.svelte';
-
-// A person's page: their profile as last read, and their posts and reviews.
-export class PersonView {
-  profile = $state.raw<Person | null>(null);
-  // The profile has been asked for once, so the page can say what it found.
-  loaded = $state(false);
-  list = $state.raw<FeedList | null>(null);
-
-  constructor(
-    readonly userId: string,
-    readonly own: boolean,
-  ) {
-    this.list = this.newList();
-  }
-
-  private newList(): FeedList {
-    return new FeedList(
-      (before) => community.personFeed(this.userId, before, LONGEST_PERSON_FEED_PAGE),
-      false,
-      this.own ? 'Rpm_Profile_FeedEmptyOwn' : 'Rpm_Profile_FeedEmpty',
-      true,
-      community,
-    );
-  }
-
-  // The list, made again when it was left out for a block that has since ended.
-  listAgain(): FeedList {
-    this.list ??= this.newList();
-    return this.list;
-  }
-
-  // The profile, or null when it could not be read: the page then shows the list's own line about the connection.
-  async readProfile(): Promise<Person | null> {
-    try {
-      return await community.person(this.userId);
-    } catch {
-      return null;
-    }
-  }
-}
+import { LONGEST_PERSON_FEED_PAGE, type Notice, type Post, type Reply } from '../../api/community';
+import { community } from '../../app';
+import type { Sent } from '../../social/checked';
 
 // A post with its replies, as the phones open it.
 //
@@ -80,6 +31,9 @@ export class ThreadView {
     post: Post | null,
     // The post changed here (a vote, a new reply). The lists that show it draw it again.
     private readonly onPostChanged: (post: Post) => void,
+    // Sends a reply with the check for words that may offend, and asks the writer when the server holds it back.
+    // Null when the writer chose to change the text.
+    private readonly checked: <T>(send: (check: boolean) => Promise<T>) => Promise<T | null>,
   ) {
     this.post = post;
   }
@@ -93,9 +47,9 @@ export class ThreadView {
   // page of its owner's feed, which holds their newest posts.
   private async findPost(): Promise<Post | null> {
     try {
-      const page = await community.personFeed(this.ownerId, null, LONGEST_PERSON_FEED_PAGE);
-      const found = page?.items.find((item) => item.kind === 'post' && item.post.postId === this.postId);
-      return found?.kind === 'post' ? found.post : null;
+      const page = await community.personFeed(this.ownerId, null, LONGEST_PERSON_FEED_PAGE, 'all');
+      for (const item of page?.items ?? []) if (item.kind !== 'review' && item.post.postId === this.postId) return item.post;
+      return null;
     } catch {
       return null;
     }
@@ -134,19 +88,20 @@ export class ThreadView {
     }
   }
 
-  // Sends a reply to the post (parentId null) or to a reply. Answers whether it was sent.
-  async send(parentId: string | null, body: string): Promise<boolean> {
+  // Sends a reply to the post (parentId null) or to a reply. 'kept' when the writer chose to change the text.
+  async send(parentId: string | null, body: string): Promise<Sent> {
     try {
-      const reply = await community.reply(this.ownerId, this.postId, parentId, body);
+      const reply = await this.checked((check) => community.reply(this.ownerId, this.postId, parentId, body, check));
+      if (!reply) return 'kept';
       this.replies = [...this.replies, reply];
       this.answering = null;
       if (this.post) {
         this.post = { ...this.post, replyCount: this.post.replyCount + 1 };
         this.onPostChanged(this.post);
       }
-      return true;
+      return 'sent';
     } catch {
-      return false;
+      return 'failed';
     }
   }
 
@@ -255,128 +210,5 @@ export class NoticesView {
     } finally {
       this.sending = new Set([...this.sending].filter((id) => id !== notice.id));
     }
-  }
-}
-
-interface PickedPicture {
-  bytes: Uint8Array;
-  url: string;
-}
-
-// The reader's edit page, as on the phones: the name, the photo, the banner, what the page is drawn on, and the
-// badge with its colour. Nothing is sent until Save.
-export class EditDraft {
-  name = $state('');
-  newPhoto = $state.raw<PickedPicture | null>(null);
-  removePhoto = $state(false);
-  newBanner = $state.raw<PickedPicture | null>(null);
-  removeBanner = $state(false);
-  bannerFollows = $state(false);
-  badge = $state('');
-  // #RRGGBB, or empty for the default colour.
-  colour = $state('');
-  ground = $state.raw<Ground>(STANDARD);
-  saving = $state(false);
-  // The string key of what went wrong, shown under Save.
-  trouble = $state<string | null>(null);
-
-  // Every badge the reader holds: the server's, and the ones this collection unlocks that it may not have sent
-  // yet. Save sends them all, so a badge unlocked here can be chosen at once.
-  readonly held: string[];
-
-  constructor(
-    readonly person: Person,
-    unlockedHere: readonly string[],
-  ) {
-    const held = new Set([...person.badges, ...unlockedHere]);
-    this.held = BADGES.map((badge) => badge.id).filter((id) => held.has(id));
-    this.name = person.displayName;
-    this.bannerFollows = person.bannerFollowsListening;
-    this.badge = person.badge;
-    this.colour = /^#[0-9a-fA-F]{6}$/.test(person.badgeColour) ? person.badgeColour : '';
-    this.ground = readGround(person.pageGround);
-  }
-
-  get changed(): boolean {
-    const person = this.person;
-    return (
-      this.name.trim() !== person.displayName ||
-      this.newPhoto !== null ||
-      this.removePhoto ||
-      this.newBanner !== null ||
-      this.removeBanner ||
-      this.bannerFollows !== person.bannerFollowsListening ||
-      this.badge !== person.badge ||
-      this.colour !== person.badgeColour ||
-      groundWire(this.ground) !== groundWire(readGround(person.pageGround))
-    );
-  }
-
-  get canSave(): boolean {
-    return !this.saving && this.changed && this.name.trim().length >= 2;
-  }
-
-  // The default colour is stored as empty.
-  pickColour(colour: string) {
-    this.colour = colour === BADGE_COLOURS[0] ? '' : colour;
-  }
-
-  async pick(file: File, banner: boolean) {
-    const bytes = await preparedPicture(file, banner ? BANNER : PHOTO);
-    if (!bytes) {
-      this.trouble = 'Rpm_Profile_PictureFailed';
-      return;
-    }
-    const picked = { bytes, url: URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/jpeg' })) };
-    if (banner) {
-      this.newBanner = picked;
-      this.removeBanner = false;
-    } else {
-      this.newPhoto = picked;
-      this.removePhoto = false;
-    }
-    this.trouble = null;
-  }
-
-  dropPhoto() {
-    this.newPhoto = null;
-    this.removePhoto = true;
-  }
-
-  dropBanner() {
-    this.newBanner = null;
-    this.removeBanner = true;
-  }
-
-  // Sends what changed, one call at a time. Answers whether all of it was saved.
-  async save(): Promise<boolean> {
-    if (this.saving) return false;
-    this.saving = true;
-    this.trouble = null;
-    const person = this.person;
-    try {
-      const name = this.name.trim();
-      if (name !== person.displayName) {
-        const outcome = await profiles.rename(name);
-        if (outcome !== 'saved') return this.failed(outcome === 'taken' ? 'Profile_NameTaken' : outcome === 'invalid' ? 'Profile_NameInvalid' : 'Rpm_Profile_SaveFailed');
-      }
-      if (this.newPhoto) await profiles.setAvatar(this.newPhoto.bytes);
-      else if (this.removePhoto && person.hasAvatar) await profiles.clearAvatar();
-      if (this.newBanner) await community.setBanner(this.newBanner.bytes);
-      else if (this.removeBanner && person.hasBanner) await community.clearBanner();
-      if (this.bannerFollows !== person.bannerFollowsListening) await community.setBannerSource(this.bannerFollows);
-      if (groundWire(this.ground) !== groundWire(readGround(person.pageGround))) await community.setPageGround(groundWire(this.ground));
-      if (this.badge !== person.badge || this.colour !== person.badgeColour) await community.setBadges(this.held, this.badge, this.colour);
-    } catch (error) {
-      return this.failed(refused(error) ? 'Rpm_Profile_PictureFailed' : 'Rpm_Profile_SaveFailed');
-    }
-    this.saving = false;
-    return true;
-  }
-
-  private failed(key: string): boolean {
-    this.saving = false;
-    this.trouble = key;
-    return false;
   }
 }

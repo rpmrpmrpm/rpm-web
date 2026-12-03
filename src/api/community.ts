@@ -4,6 +4,8 @@
 // Not found is an answer here, not a failure: no profile, no post, a feed the server does not have. Those come
 // back as null. Every other failure throws, so a caller never takes "could not be read" for "there is nothing".
 
+import type { RadioStation } from '../radio/station';
+import { reportNote } from '../social/names';
 import { ApiError, type Api, type CallOptions } from './http';
 
 // The longest post or reply the server takes, in characters.
@@ -12,6 +14,11 @@ export const LONGEST_POST = 2000;
 // The largest pages the server gives.
 export const LONGEST_FEED_PAGE = 30;
 export const LONGEST_PERSON_FEED_PAGE = 20;
+export const LONGEST_REPLIES_PAGE = 20;
+export const LONGEST_FAVORITES_PAGE = 50;
+
+// The most changes to the hearts one send carries. The server refuses a larger send whole.
+export const LONGEST_FAVORITES_SEND = 200;
 
 // A song attached to a post, or what a person plays now.
 export interface Song {
@@ -20,6 +27,24 @@ export interface Song {
   album: string;
   albumId?: string | null;
 }
+
+// An album a recommendation names. year is 0 when not known. albumId is the community's id for the album when the
+// app knew it. albumKey is set by the server, so an app sends none.
+export interface AlbumRef {
+  artist: string;
+  title: string;
+  year: number;
+  albumId: string | null;
+  albumKey: string | null;
+}
+
+// What a recommendation recommends: a song, an album or a radio station. A recommendation of a kind this build does
+// not know (a playlist, or anything newer) is not read, and the feeds leave the whole post out.
+export type Recommend = { kind: 'song'; song: Song } | { kind: 'album'; album: AlbumRef } | { kind: 'station'; station: RadioStation };
+
+// What a person's page feed shows: everything, or one tab's kind. A server older than the tabs ignores it and
+// answers everything, so the answer is filtered too (see Community.personFeed).
+export type FeedShow = 'all' | 'reviews' | 'recommendations';
 
 // A post on a person's page. The author is always the page's owner.
 export interface Post {
@@ -39,6 +64,11 @@ export interface Post {
   // The account was deleted: the name is empty and "Deleted user" is drawn instead.
   authorDeleted: boolean;
   authorSupporter: boolean;
+  // One of rpm's developers: the name is drawn in the developers' colour, with their mark.
+  authorDeveloper: boolean;
+  // Set on a recommendation: the post's body is then its note, and may be empty. A post has a song or a
+  // recommendation, not both.
+  recommend: Recommend | null;
 }
 
 // A review as a feed carries it: the review's own fields and the album's, in one object.
@@ -61,6 +91,7 @@ export interface FeedReview {
   albumTitle: string;
   albumYear: number;
   authorSupporter: boolean;
+  authorDeveloper: boolean;
 }
 
 // The counts and the reader's vote, as a vote on a review answers them.
@@ -71,8 +102,9 @@ export interface VoteCounts {
   myVote: number;
 }
 
-// One entry of a feed: a post or a review. Only entries of a kind this build knows are kept (see readFeedPage).
-export type FeedItem = { kind: 'post'; createdAt: number; post: Post } | { kind: 'review'; createdAt: number; review: FeedReview };
+// One entry of a feed: a post, a recommendation (a post with recommend set) or a review. Only entries this build can
+// draw are kept (see readFeedPage).
+export type FeedItem = { kind: 'post' | 'recommendation'; createdAt: number; post: Post } | { kind: 'review'; createdAt: number; review: FeedReview };
 
 // A page of a feed, newest first. next is the "before" of the next page, null at the end. A page can be empty
 // while next is set, when every entry on it was by a person the reader blocked.
@@ -118,6 +150,24 @@ export interface Person {
   sharesListening: boolean;
   // What the page is drawn on, as the server stores it. See readGround.
   pageGround: string;
+  // The @username, lower case, without the "@". Empty until it is chosen; it never changes after that.
+  username: string;
+  // When the display name last changed, Unix ms; 0 when it never did. Only the reader's own page carries it.
+  displayNameChangedAt: number;
+  // One of rpm's developers.
+  developer: boolean;
+  // The description under the badge, as the server keeps it. Empty when there is none.
+  bio: string;
+  // The page shows the person's hearted songs, albums and stations. Off until they turn it on.
+  sharesFavorites: boolean;
+  // When the reader turned that on, Unix ms; 0 while it is off. Only the reader's own page carries it.
+  favoritesSince: number;
+  // The person shows a dot by their name while they use rpm. Only the reader's own page carries it.
+  sharesPresence: boolean;
+  // On someone's page: true while they use rpm, false when not, null when they do not show it (no dot).
+  online: boolean | null;
+  // A supporter's photo sparkles on their page. On unless they turned it off.
+  glow: boolean;
 }
 
 // A reply under a post or under another reply.
@@ -139,9 +189,101 @@ export interface Reply {
   // Deleted, but it has replies under it, so it keeps its place in the thread with no text.
   deleted: boolean;
   authorSupporter: boolean;
+  authorDeveloper: boolean;
 }
 
-export const NOTICE_KINDS = ['reply', 'vote', 'friendRequest', 'friendAccepted', 'friendReview', 'badge'] as const;
+// Who wrote the reply that a reply answers.
+export interface ReplyParent {
+  userId: string;
+  authorName: string;
+  authorDeleted: boolean;
+}
+
+// One reply a person wrote, as their Replies tab shows it: the reply, the post it is under, the page the thread is
+// on, and who wrote the reply it answers. parent is null for a reply to the post, and when the reader and that
+// reply's author block each other.
+export interface AuthoredReply {
+  reply: Reply;
+  ownerId: string;
+  post: Post;
+  parent: ReplyParent | null;
+}
+
+// A page of the replies a person wrote, newest first. A page can be short, or empty, while next is set: deleted
+// replies and replies on hidden pages are left out after the read.
+export interface AuthoredReplyPage {
+  items: AuthoredReply[];
+  next: number | null;
+}
+
+// Who a reply answers, for "Replied to {0}": the parent reply's author, else the post's. Empty for a deleted
+// account; the caller writes its own word for that.
+export function answersName(item: AuthoredReply): string {
+  if (item.parent) return item.parent.authorDeleted ? '' : item.parent.authorName;
+  return item.post.authorDeleted ? '' : item.post.authorName;
+}
+
+export interface FavoriteSong {
+  artist: string;
+  title: string;
+  album: string;
+  albumId: string | null;
+  addedAt: number;
+}
+
+export interface FavoriteAlbum {
+  artist: string;
+  title: string;
+  year: number;
+  albumId: string | null;
+  albumKey: string | null;
+  addedAt: number;
+}
+
+// A radio station a person saved: the whole station, stream included, so it plays from their page.
+export interface FavoriteStation {
+  station: RadioStation;
+  addedAt: number;
+}
+
+// One section of a person's favourites, or one page of it. next is the "before" of the next page, null at the end.
+export interface FavoriteSection<T> {
+  items: T[];
+  next: number | null;
+}
+
+// A person's favourites: the first page of each section. shown is false, with every section empty, while the person
+// does not share them, and when the reader and the person block each other.
+export interface Favorites {
+  shown: boolean;
+  songs: FavoriteSection<FavoriteSong>;
+  albums: FavoriteSection<FavoriteAlbum>;
+  stations: FavoriteSection<FavoriteStation>;
+}
+
+// One change to the reader's hearts, for Community.sendFavorites. changedAt is when this device made it: the newest
+// change wins on the server. addedAt is when the item was hearted, and orders the page. For an album, artist is the
+// album artist and album is left out.
+export interface FavoriteChange {
+  kind: 'song' | 'album';
+  on: boolean;
+  changedAt: number;
+  addedAt: number;
+  artist: string;
+  title: string;
+  album?: string;
+  year: number;
+  albumId?: string;
+}
+
+const fold = (name: string | undefined) => (name ?? '').trim().toLowerCase();
+
+// What two changes to the same heart share, so a queue keeps only the newest: the kind and the names folded as the
+// server keys them.
+export const favoriteKey = (change: FavoriteChange): string =>
+  change.kind === 'album' ? `album#${fold(change.artist)}|${fold(change.title)}` : `song#${fold(change.artist)}|${fold(change.title)}|${fold(change.album)}`;
+
+export const NOTICE_KINDS = ['reply', 'vote', 'friendRequest', 'friendAccepted', 'friendReview', 'badge', 'mention'] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 
 export interface Notice {
@@ -152,6 +294,8 @@ export interface Notice {
   fromHasAvatar: boolean;
   ownerId: string | null;
   postId: string | null;
+  // For a mention in a reply: the reply.
+  replyId: string | null;
   albumTitle: string | null;
   // How many votes a vote entry stands for; 1 otherwise.
   count: number;
@@ -176,6 +320,9 @@ const str = (value: unknown): string => (typeof value === 'string' ? value : '')
 const num = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
 const yes = (value: unknown): boolean => value === true;
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const isRow = (value: unknown): value is Row => typeof value === 'object' && value !== null;
+const strOrNull = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
+const next = (value: unknown): number | null => (typeof value === 'number' ? value : null);
 
 function readSong(raw: unknown): Song | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -184,6 +331,78 @@ function readSong(raw: unknown): Song | null {
 }
 
 const readVotes = (r: Row) => ({ ups: num(r.ups), downs: num(r.downs), score: num(r.score), myVote: num(r.myVote) });
+
+// A station as the cloud carries it, with the fields of the other apps' CloudListenedStation.
+function readStation(raw: unknown): RadioStation | null {
+  if (!isRow(raw)) return null;
+  return {
+    uuid: str(raw.uuid),
+    name: str(raw.name),
+    streamUrl: str(raw.streamUrl),
+    homepage: strOrNull(raw.homepage),
+    favicon: strOrNull(raw.favicon),
+    country: strOrNull(raw.country),
+    countryCode: strOrNull(raw.countryCode),
+    language: strOrNull(raw.language),
+    tags: list(raw.tags).filter((tag): tag is string => typeof tag === 'string'),
+    codec: strOrNull(raw.codec),
+    bitrateKbps: num(raw.bitrateKbps),
+    isHls: yes(raw.isHls),
+  };
+}
+
+const wireStation = (station: RadioStation) => ({
+  uuid: station.uuid,
+  name: station.name,
+  streamUrl: station.streamUrl,
+  homepage: station.homepage ?? null,
+  favicon: station.favicon ?? null,
+  country: station.country ?? null,
+  countryCode: station.countryCode ?? null,
+  language: station.language ?? null,
+  tags: station.tags ?? [],
+  codec: station.codec ?? null,
+  bitrateKbps: station.bitrateKbps ?? 0,
+  isHls: station.isHls ?? false,
+});
+
+const readAlbumRef = (r: Row): AlbumRef => ({ artist: str(r.artist), title: str(r.title), year: num(r.year), albumId: strOrNull(r.albumId), albumKey: strOrNull(r.albumKey) });
+
+// A recommendation this build can draw: a song, album or station with the field of its kind set and named. Null
+// for anything else.
+function readRecommend(raw: unknown): Recommend | null {
+  if (!isRow(raw)) return null;
+  const kind = str(raw.kind).toLowerCase();
+  if (kind === 'song') {
+    const song = readSong(raw.song);
+    return song?.title ? { kind, song } : null;
+  }
+  if (kind === 'album' && isRow(raw.album)) {
+    const album = readAlbumRef(raw.album);
+    return album.title ? { kind, album } : null;
+  }
+  if (kind === 'station') {
+    const station = readStation(raw.station);
+    return station?.name ? { kind, station } : null;
+  }
+  return null;
+}
+
+// A recommendation as it is sent: what the reader does not have is left out.
+function wireRecommend(recommend: Recommend) {
+  switch (recommend.kind) {
+    case 'song': {
+      const { albumId, ...song } = recommend.song;
+      return { kind: 'song', song: albumId ? { ...song, albumId } : song };
+    }
+    case 'album': {
+      const { artist, title, year, albumId } = recommend.album;
+      return { kind: 'album', album: albumId ? { artist, title, year, albumId } : { artist, title, year } };
+    }
+    case 'station':
+      return { kind: 'station', station: wireStation(recommend.station) };
+  }
+}
 
 export function readPost(raw: unknown): Post {
   const r = row(raw);
@@ -200,6 +419,8 @@ export function readPost(raw: unknown): Post {
     replyCount: num(r.replyCount),
     authorDeleted: yes(r.authorDeleted),
     authorSupporter: yes(r.authorSupporter),
+    authorDeveloper: yes(r.authorDeveloper),
+    recommend: readRecommend(r.recommend),
   };
 }
 
@@ -220,10 +441,12 @@ function readFeedReview(raw: unknown): FeedReview {
     albumTitle: str(r.albumTitle),
     albumYear: num(r.albumYear),
     authorSupporter: yes(r.authorSupporter),
+    authorDeveloper: yes(r.authorDeveloper),
   };
 }
 
-// The entries this build can draw, in order: a post with its post and a review with its review. An entry of a
+// The entries this build can draw, in order: a post, a recommendation whose kind it knows, and a review. A post
+// that carries a recommendation is drawn only when the recommendation is of a kind this build knows. An entry of a
 // kind a newer server sends is left out rather than drawn wrongly.
 export function readFeedPage(raw: unknown): FeedPage {
   const page = row(raw);
@@ -231,10 +454,66 @@ export function readFeedPage(raw: unknown): FeedPage {
   for (const entry of list(page.items)) {
     const r = row(entry);
     const kind = str(r.kind).toLowerCase();
-    if (kind === 'post' && typeof r.post === 'object' && r.post !== null) items.push({ kind: 'post', createdAt: num(r.createdAt), post: readPost(r.post) });
-    else if (kind === 'review' && typeof r.review === 'object' && r.review !== null) items.push({ kind: 'review', createdAt: num(r.createdAt), review: readFeedReview(r.review) });
+    if ((kind === 'post' || kind === 'recommendation') && isRow(r.post)) {
+      const post = readPost(r.post);
+      const carries = isRow(r.post.recommend);
+      if (kind === 'post' ? carries && !post.recommend : !post.recommend) continue;
+      items.push({ kind, createdAt: num(r.createdAt), post });
+    } else if (kind === 'review' && isRow(r.review)) items.push({ kind: 'review', createdAt: num(r.createdAt), review: readFeedReview(r.review) });
   }
-  return { items, next: typeof page.next === 'number' ? page.next : null };
+  return { items, next: next(page.next) };
+}
+
+// A page with only one kind of entry, for a profile tab. endWhenMixed ends the paging when the answer held other
+// kinds: the server did not understand "show". That is right for recommendations, which such a server cannot hold.
+function only(page: FeedPage, kind: FeedItem['kind'], endWhenMixed: boolean): FeedPage {
+  const mine = page.items.filter((item) => item.kind === kind);
+  return { items: mine, next: endWhenMixed && mine.length < page.items.length ? null : page.next };
+}
+
+// The replies this build can draw: a reply that is not deleted, under a post it has.
+export function readAuthoredReplyPage(raw: unknown): AuthoredReplyPage {
+  const page = row(raw);
+  const items: AuthoredReply[] = [];
+  for (const entry of list(page.items)) {
+    const r = row(entry);
+    if (!isRow(r.reply) || !str(r.reply.replyId) || yes(r.reply.deleted)) continue;
+    if (!isRow(r.post) || !str(r.post.postId)) continue;
+    const parent = isRow(r.parent) ? { userId: str(r.parent.userId), authorName: str(r.parent.authorName), authorDeleted: yes(r.parent.authorDeleted) } : null;
+    items.push({ reply: readReply(r.reply), ownerId: str(r.ownerId), post: readPost(r.post), parent });
+  }
+  return { items, next: next(page.next) };
+}
+
+function readSection<T>(raw: unknown, read: (r: Row) => T | null): FavoriteSection<T> {
+  const section = row(raw);
+  const items: T[] = [];
+  for (const entry of list(section.items)) {
+    const item = isRow(entry) ? read(entry) : null;
+    if (item) items.push(item);
+  }
+  return { items, next: next(section.next) };
+}
+
+const readFavoriteSong = (r: Row): FavoriteSong | null =>
+  str(r.title) ? { artist: str(r.artist), title: str(r.title), album: str(r.album), albumId: strOrNull(r.albumId), addedAt: num(r.addedAt) } : null;
+
+const readFavoriteAlbum = (r: Row): FavoriteAlbum | null => (str(r.title) ? { ...readAlbumRef(r), addedAt: num(r.addedAt) } : null);
+
+// A station that names nothing that can be played is left out.
+function readFavoriteStation(r: Row): FavoriteStation | null {
+  const station = readStation(r.station);
+  return station?.uuid && station.name && station.streamUrl ? { station, addedAt: num(r.addedAt) } : null;
+}
+
+export function readFavorites(raw: unknown): Favorites {
+  const r = row(raw);
+  return {
+    shown: yes(r.shown),
+    songs: readSection(r.songs, readFavoriteSong),
+    albums: readSection(r.albums, readFavoriteAlbum),
+    stations: readSection(r.stations, readFavoriteStation),
+  };
 }
 
 const FRIENDSHIPS: readonly Friendship[] = ['self', 'none', 'requested', 'incoming', 'friends'];
@@ -265,6 +544,16 @@ export function readPerson(raw: unknown): Person {
     // Missing means on: a server older than the switch shares, as the phones read it.
     sharesListening: r.sharesListening !== false,
     pageGround: str(r.pageGround),
+    username: str(r.username),
+    displayNameChangedAt: num(r.displayNameChangedAt),
+    developer: yes(r.developer),
+    bio: str(r.bio),
+    sharesFavorites: yes(r.sharesFavorites),
+    favoritesSince: num(r.favoritesSince),
+    sharesPresence: yes(r.sharesPresence),
+    online: typeof r.online === 'boolean' ? r.online : null,
+    // Missing means on, as a server older than the switch draws it.
+    glow: r.glow !== false,
   };
 }
 
@@ -284,6 +573,7 @@ export function readReply(raw: unknown): Reply {
     authorDeleted: yes(r.authorDeleted),
     deleted: yes(r.deleted),
     authorSupporter: yes(r.authorSupporter),
+    authorDeveloper: yes(r.authorDeveloper),
   };
 }
 
@@ -302,6 +592,7 @@ export function readNoticePage(raw: unknown): NoticePage {
       fromHasAvatar: yes(r.fromHasAvatar),
       ownerId: str(r.ownerId) || null,
       postId: str(r.postId) || null,
+      replyId: str(r.replyId) || null,
       albumTitle: str(r.albumTitle) || null,
       count: typeof r.count === 'number' ? r.count : 1,
       createdAt: num(r.createdAt),
@@ -342,7 +633,31 @@ export function replyTree(postId: string, replies: readonly Reply[]): { reply: R
 // The server refused the write: a picture too large, a post too long, a person who blocked the reader.
 export const refused = (error: unknown): boolean => error instanceof ApiError && (error.status === 400 || error.status === 403 || error.status === 413);
 
+// A post or a reply sent with the check was held back because some of its words may offend. Nothing was posted;
+// the writer decides, and "Post anyway" sends it again without the check.
+export const mayOffend = (error: unknown): boolean => error instanceof ApiError && error.status === 422 && row(error.said).mayOffend === true;
+
+// How a post is sent. check asks the server to hold it back when some of its words may offend (see mayOffend).
+// recommend makes the post a recommendation.
+export interface PostOptions {
+  check: boolean;
+  recommend: Recommend | null;
+}
+
+// The post that made the reader report a person, when the report comes from one.
+export interface ReportedFrom {
+  ownerId: string;
+  postId: string;
+}
+
+const before = (at: number | null) => (at === null ? '' : `&before=${at}`);
+
 const at = (id: string) => encodeURIComponent(id);
+
+function noted(typed: string | null): { note?: string } {
+  const note = typed === null ? null : reportNote(typed);
+  return note === null ? {} : { note };
+}
 const postPath = (ownerId: string, postId: string) => `profiles/${at(ownerId)}/posts/${at(postId)}`;
 
 export class Community {
@@ -369,10 +684,79 @@ export class Community {
     return this.maybe(`feed?limit=${size}${before === null ? '' : `&before=${before}`}`, readFeedPage);
   }
 
-  // A person's own posts and album reviews, newest first.
-  personFeed(userId: string, before: number | null, limit: number): Promise<FeedPage | null> {
+  // A person's own posts, recommendations and album reviews, newest first, or one tab's kind of them. A server
+  // older than the tabs ignores show and answers everything: the answer is filtered to the kind asked for, and
+  // the recommendations end there, because such a server holds none.
+  async personFeed(userId: string, from: number | null, limit: number, show: FeedShow): Promise<FeedPage | null> {
     const size = Math.min(Math.max(limit, 1), LONGEST_PERSON_FEED_PAGE);
-    return this.maybe(`profiles/${at(userId)}/feed?limit=${size}${before === null ? '' : `&before=${before}`}`, readFeedPage);
+    const asked = show === 'all' ? '' : `&show=${show}`;
+    const page = await this.maybe(`profiles/${at(userId)}/feed?limit=${size}${before(from)}${asked}`, readFeedPage);
+    if (!page || show === 'all') return page;
+    return show === 'reviews' ? only(page, 'review', false) : only(page, 'recommendation', true);
+  }
+
+  // The replies a person wrote, newest first, each with the post it is under. Null when the server has no such
+  // route (older than the tabs) or no such person.
+  personReplies(userId: string, from: number | null): Promise<AuthoredReplyPage | null> {
+    return this.maybe(`profiles/${at(userId)}/replies?limit=${LONGEST_REPLIES_PAGE}${before(from)}`, readAuthoredReplyPage);
+  }
+
+  // A person's favourites: the first page of each section. Null when the server has no such route or no such
+  // person.
+  personFavorites(userId: string): Promise<Favorites | null> {
+    return this.maybe(`profiles/${at(userId)}/favorites`, readFavorites);
+  }
+
+  favoriteSongs(userId: string, from: number | null): Promise<FavoriteSection<FavoriteSong> | null> {
+    return this.maybe(this.favoritesPath(userId, 'songs', from), (raw) => readSection(raw, readFavoriteSong));
+  }
+
+  favoriteAlbums(userId: string, from: number | null): Promise<FavoriteSection<FavoriteAlbum> | null> {
+    return this.maybe(this.favoritesPath(userId, 'albums', from), (raw) => readSection(raw, readFavoriteAlbum));
+  }
+
+  favoriteStations(userId: string, from: number | null): Promise<FavoriteSection<FavoriteStation> | null> {
+    return this.maybe(this.favoritesPath(userId, 'stations', from), (raw) => readSection(raw, readFavoriteStation));
+  }
+
+  private favoritesPath(userId: string, kind: string, from: number | null): string {
+    return `profiles/${at(userId)}/favorites/${kind}?limit=${LONGEST_FAVORITES_PAGE}${before(from)}`;
+  }
+
+  // Whether the reader's page shows their favourites. Off also takes every published favourite off the page.
+  // Answers the reader's own page, with favoritesSince; null from a server that has no such route.
+  setSharesFavorites(on: boolean): Promise<Person | null> {
+    return this.maybe('profile/favorites-sharing', readPerson, { method: 'PUT', body: { sharesFavorites: on } });
+  }
+
+  // Sends changes to the reader's hearts, at most LONGEST_FAVORITES_SEND at a time. The server keeps nothing while
+  // the reader's switch is off. Answers how many changes were newer than what the server held.
+  async sendFavorites(changes: readonly FavoriteChange[]): Promise<number> {
+    if (changes.length === 0) return 0;
+    if (changes.length > LONGEST_FAVORITES_SEND) throw new RangeError(`At most ${LONGEST_FAVORITES_SEND} changes a send.`);
+    return this.api.json('profile/favorites', (raw) => num(row(raw).stored), { method: 'PUT', body: { items: changes } });
+  }
+
+  // Whether the reader shows a dot by their name while they use rpm. Answers the reader's own page.
+  setSharesPresence(on: boolean): Promise<Person | null> {
+    return this.maybe('profile/presence-sharing', readPerson, { method: 'PUT', body: { sharesPresence: on } });
+  }
+
+  // The reader is using rpm now. The server keeps it only while the reader's switch is on, so it may be sent
+  // without knowing the switch.
+  beatPresence(): Promise<void> {
+    return this.send('profile/presence', { method: 'PUT' });
+  }
+
+  // The reader stopped using rpm here: the dot turns grey now rather than five minutes later. The request
+  // outlives the page, so it can be the last call of a closing tab.
+  clearPresence(): Promise<void> {
+    return this.send('profile/presence', { method: 'DELETE', keepalive: true });
+  }
+
+  // Whether a supporter's photo sparkles on their page. Answers the reader's own page.
+  setGlow(on: boolean): Promise<Person | null> {
+    return this.maybe('profile/glow', readPerson, { method: 'PUT', body: { glow: on } });
   }
 
   // A person's page. Null when the person has no profile.
@@ -385,8 +769,15 @@ export class Community {
     return this.maybe('profile', readPerson);
   }
 
-  createPost(body: string, song: Song | null): Promise<Post> {
-    return this.api.json('profile/posts', readPost, { method: 'POST', body: { body, song } });
+  // Writes a post on the reader's own page. A held-back post throws an error that mayOffend recognises.
+  createPost(body: string, song: Song | null, options: PostOptions): Promise<Post> {
+    const sent = {
+      body,
+      song,
+      ...(options.check ? { check: true } : {}),
+      ...(options.recommend ? { recommend: wireRecommend(options.recommend) } : {}),
+    };
+    return this.api.json('profile/posts', readPost, { method: 'POST', body: sent });
   }
 
   deletePost(postId: string): Promise<void> {
@@ -407,9 +798,9 @@ export class Community {
     return (await this.maybe(`${postPath(ownerId, postId)}/replies`, (raw) => list(row(raw).items).map(readReply))) ?? [];
   }
 
-  // parentId is the reply this answers, or null for a reply to the post itself.
-  reply(ownerId: string, postId: string, parentId: string | null, body: string): Promise<Reply> {
-    return this.api.json(`${postPath(ownerId, postId)}/replies`, readReply, { method: 'POST', body: { body, parentId } });
+  // parentId is the reply this answers, or null for a reply to the post itself. check is as on createPost.
+  reply(ownerId: string, postId: string, parentId: string | null, body: string, check: boolean): Promise<Reply> {
+    return this.api.json(`${postPath(ownerId, postId)}/replies`, readReply, { method: 'POST', body: { body, parentId, ...(check ? { check: true } : {}) } });
   }
 
   deleteReply(ownerId: string, postId: string, replyId: string): Promise<void> {
@@ -420,12 +811,19 @@ export class Community {
     return this.maybe(`${postPath(ownerId, postId)}/replies/${at(replyId)}/vote`, readReply, { method: 'POST', body: { value } });
   }
 
-  // Reports a post (replyId null) or a reply on someone's page.
-  reportPost(ownerId: string, postId: string, replyId: string | null, note: string | null): Promise<void> {
+  // Reports a post (replyId null) or a reply on someone's page. reason is one of REPORT_REASONS' wire words. The
+  // note is left out when it is empty.
+  reportPost(ownerId: string, postId: string, replyId: string | null, reason: string, note: string | null): Promise<void> {
     return this.send('reports', {
       method: 'POST',
-      body: { targetType: replyId === null ? 'post' : 'reply', ownerId, postId, targetId: replyId ?? postId, reason: null, note },
+      body: { targetType: replyId === null ? 'post' : 'reply', ownerId, postId, targetId: replyId ?? postId, reason, ...noted(note) },
     });
+  }
+
+  // Reports a person, not one thing they wrote. from is the post that led to it, or null from their page. The
+  // server refuses a report of the reader themselves.
+  reportUser(userId: string, reason: string, note: string | null, from: ReportedFrom | null): Promise<void> {
+    return this.send('reports', { method: 'POST', body: { targetType: 'user', targetId: userId, ...(from ?? {}), reason, ...noted(note) } });
   }
 
   // Asks to be friends. If that person already asked the reader, this accepts instead.

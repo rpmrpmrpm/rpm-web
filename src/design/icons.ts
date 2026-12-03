@@ -92,4 +92,7 @@ export const icons = {
   userMinus: '\uf503',
   userCheck: '\uf4fc',
   gripLines: '\uf7a4',
+  code: '\uf121',
+  bullhorn: '\uf0a1',
+  reply: '\uf3e5',
 } as const;

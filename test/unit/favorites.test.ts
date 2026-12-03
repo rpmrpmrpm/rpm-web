@@ -154,6 +154,23 @@ describe('marking', () => {
     expect(await favorites.isAlbumMarked(record([song('a')]))).toBe(false);
   });
 
+  it('tells who listens of a song or a record marked or cleared, once the store took it, and not of a refused one', async () => {
+    const { favorites } = stage();
+    const heard: string[] = [];
+    favorites.onHeart((heart) => heard.push(heart.kind === 'song' ? `song ${heart.track.rpmId} ${heart.on} ${heart.at}` : `album ${heart.album.album} ${heart.on}`));
+    await favorites.mark(song('a'), true);
+    await favorites.markAlbum(record([song('a')]), true);
+    await favorites.markAlbum(record([song('a')]), false);
+    expect(heard).toEqual([`song a true ${utcTicks(0)}`, 'album Clandestino true', 'album Clandestino false']);
+
+    const refused = stage(true).favorites;
+    const none: unknown[] = [];
+    refused.onHeart((heart) => none.push(heart));
+    await refused.mark(song('a'), true);
+    await refused.markAlbum(record([song('a')]), true);
+    expect(none).toEqual([]);
+  });
+
   it('reads a record\'s levelling and series, and only from a row some device set them on', async () => {
     const { favorites } = stage(false, [
       { albumKey: STORED_KEY, favorite: true, normalize: false, series: ' Now ', seriesVolume: '43', settingsAt: 9 },
@@ -182,10 +199,15 @@ describe('marking', () => {
     await expect(favorites.saveSettings(record([song('a')]), NO_SETTINGS)).rejects.toThrow();
   });
 
-  it('keeps the marks it holds when a read fails', async () => {
+  it('keeps the marks it holds when a read fails, and says the read failed', async () => {
     const api = { call: vi.fn(), json: vi.fn(async () => { throw new ApiError(500, 'no'); }) };
     const favorites = new Favorites(api as never, () => 0);
-    await expect(favorites.readAlbums()).resolves.toBeUndefined();
+    await expect(favorites.readAlbums()).resolves.toBe(false);
+  });
+
+  it('says a read of the record marks was read', async () => {
+    const { favorites } = stage();
+    await expect(favorites.readAlbums()).resolves.toBe(true);
   });
 });
 

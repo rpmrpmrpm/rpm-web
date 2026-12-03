@@ -50,6 +50,27 @@ describe('calls to the services', () => {
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
+  it('keeps what a refusal says, for the caller to read', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(answer(409, { reason: 'tooSoon', nextChangeAt: 42 }));
+    const error = await new Api('/api/', tokens(), fetcher, noWait).call('profile', { method: 'PUT', body: {} }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).said).toEqual({ reason: 'tooSoon', nextChangeAt: 42 });
+  });
+
+  it('says nothing for a refusal whose body is not JSON', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(new Response('no', { status: 400 }));
+    const error = (await new Api('/api/', tokens(), fetcher, noWait).call('profile', { method: 'PUT', body: {} }).catch((caught: unknown) => caught)) as ApiError;
+    expect(error.status).toBe(400);
+    expect(error.said).toBeNull();
+  });
+
+  it('can send a write that outlives the page', async () => {
+    const fetcher = vi.fn(async () => answer(200));
+    await new Api('/api/', tokens(), fetcher as typeof fetch, noWait).call('profile/presence', { method: 'DELETE', keepalive: true });
+    const [, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.keepalive).toBe(true);
+  });
+
   it('does not repeat a refusal', async () => {
     const fetcher = vi.fn(async () => answer(404));
     await expect(new Api('/api/', tokens(), fetcher as typeof fetch, noWait).call('x')).rejects.toMatchObject({ status: 404 });

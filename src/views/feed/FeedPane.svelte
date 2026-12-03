@@ -9,9 +9,10 @@
   import { icons } from '../../design/icons';
   import { groundPicture, hex, readGround } from '../../social/ground';
   import { text } from '../../strings/loc';
-  import Window from '../import/Window.svelte';
+  import Composer from './Composer.svelte';
   import EditPage from './EditPage.svelte';
   import { feed } from './feed.svelte';
+  import FeedCards from './FeedCards.svelte';
   import FeedColumn from './FeedColumn.svelte';
   import NoticesPage from './NoticesPage.svelte';
   import PersonPage from './PersonPage.svelte';
@@ -27,8 +28,6 @@
   const ground = $derived(readGround(personOnTop?.profile?.pageGround));
   const groundImage = $derived(groundPicture(ground));
 
-  let note = $state('');
-
   onMount(() => feed.shown());
 
   function menuAt(event: MouseEvent) {
@@ -38,17 +37,10 @@
 
   // Escape closes the top page, unless it is meant for a box being written in.
   function keyed(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || !feed.top || feed.asking) return;
+    if (event.key !== 'Escape' || !feed.top || feed.asking || feed.recommending) return;
     if ((event.target as Element | null)?.closest('input, textarea')) return;
     event.preventDefault();
     void feed.back();
-  }
-
-  function answer(key: string | null) {
-    const asking = feed.asking;
-    const written = note;
-    note = '';
-    asking?.answered(key, written);
   }
 </script>
 
@@ -85,11 +77,14 @@
     </div>
   </div>
 
-  {#if feed.trouble}<p class="trouble" role="alert">{text(feed.trouble)}</p>{/if}
+  {#if feed.line}<p class="line" class:trouble={feed.line.trouble} role={feed.line.trouble ? 'alert' : 'status'}>{feed.line.words}</p>{/if}
 
   <div class="pages">
     <div class="page" class:under={top !== null} inert={top !== null}>
-      <FeedColumn list={feed.everyone} active={top === null} />
+      <FeedColumn pager={feed.everyone} active={top === null}>
+        {#if me}<Composer prompt={text('Rpm_Profile_PostPrompt')} offerSong onSend={(body, song) => feed.post(body, song)} />{/if}
+        <FeedCards list={feed.everyone} />
+      </FeedColumn>
     </div>
     {#each feed.pages as page (page.id)}
       <div class="page" class:under={page !== top} inert={page !== top}>
@@ -109,28 +104,13 @@
   </div>
 </div>
 
-{#if feed.asking}
-  {@const asking = feed.asking}
-  <Window title={asking.title} glyph={asking.glyph} minWidth={420} maxWidth={540} minHeight={260} openHeight={asking.note ? 400 : 300} onClose={() => answer(null)}>
-    {#if asking.says}<p class="says">{asking.says}</p>{/if}
-    {#if asking.note}
-      <!-- svelte-ignore a11y_autofocus -->
-      <textarea class="field note" rows="5" maxlength="2000" spellcheck="true" autofocus placeholder={asking.note.placeholder} aria-label={asking.says} bind:value={note}></textarea>
-    {/if}
-    {#snippet footer()}
-      {#each asking.keys as key (key.answer)}
-        <button class="glass-button" class:primary={key.tone === 'primary'} class:danger={key.tone === 'danger'} onclick={() => answer(key.answer)}>
-          <i class="icon">{key.glyph}</i>{key.label}
-        </button>
-      {/each}
-    {/snippet}
-  </Window>
-{/if}
-
 <style>
-  /* The Feed's text sizes: those the rest of the app uses for the same kind of text, as the desktop's FeedType. */
-  .feed {
+  /* The Feed's colours and text sizes: the sizes the rest of the app uses for the same kind of text, as the desktop's
+     FeedType. A window that draws a feed card (Recommend) takes them with .feed-type. */
+  :global(:where(.feed, .feed-type)) {
     --feed-gold: #ebc65a;
+    --feed-developer: #6cf0c2;
+    --feed-mention: #04c8ff;
     --feed-title: 18px;
     --feed-subject: 14px;
     --feed-section: 12px;
@@ -140,6 +120,9 @@
     --feed-meta: 11px;
     --feed-glyph: 11px;
     --feed-stars: 12px;
+  }
+
+  .feed {
     position: relative;
     display: flex;
     flex-direction: column;
@@ -227,11 +210,15 @@
     background: #ff3b30;
   }
 
-  .trouble {
+  .line {
     position: relative;
     margin: 4px 16px 0;
-    color: var(--error);
+    color: rgb(255 255 255 / 0.867);
     font-size: var(--feed-body);
+  }
+
+  .line.trouble {
+    color: var(--error);
   }
 
   .pages {
@@ -247,18 +234,6 @@
 
   .page.under {
     visibility: hidden;
-  }
-
-  .says {
-    margin: 0;
-    color: var(--text-soft);
-    font-size: 13px;
-    line-height: 1.5;
-  }
-
-  .note {
-    flex: none;
-    resize: vertical;
   }
 
   /* What the cards and pages share. Only .feed gives these weight, so a component's own rules for the same element

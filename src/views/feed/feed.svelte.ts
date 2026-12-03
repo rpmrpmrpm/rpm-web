@@ -10,18 +10,28 @@
 //   it was asked after the last mark (markedRead).
 // - A close pressed twice while the edit page asks whether to apply: closing holds the second press until the
 //   first is answered.
+// - An @mention pressed twice before the server says whose username it is: the first answer opens the page, and
+//   the second finds that page already on top (openPerson).
+// - A post written while a list's read is on its way: the list keeps it (FeedList.prepend).
+// - A Recommend picked while another Recommend window is open: the new window replaces the old one, and the old one
+//   no longer closes the window when its send finishes (recommending).
 
-import type { Person, Post } from '../../api/community';
-import { badgeReporter, community, session } from '../../app';
+import type { Person, Post, Recommend, Song } from '../../api/community';
+import { badgeReporter, community, favoritesPublisher, playingNow, profiles, session, tuner } from '../../app';
 import { icons } from '../../design/icons';
 import type { CloudAlbum } from '../../library/albums';
+import { sendChecked, type Sent } from '../../social/checked';
 import { ownCopy } from '../../social/feed-covers';
+import { REPORT_REASONS, reportNote } from '../../social/names';
 import { library } from '../../state.svelte';
 import { text } from '../../strings/loc';
 import { asked } from '../library/record-menu.svelte';
 import { openMenu, type MenuEntry } from '../menu/menu.svelte';
+import { EditDraft } from './edit-draft.svelte';
 import { FeedList, type FeedEntry } from './feed-list.svelte';
-import { EditDraft, NoticesView, PersonView, ThreadView } from './feed-pages.svelte';
+import { NoticesView, ThreadView } from './feed-pages.svelte';
+import { PersonView } from './person-view.svelte';
+import { RecommendDraft } from './recommend.svelte';
 
 // How many entries a page of everyone's feed asks for, as on the phones.
 const PAGE_SIZE = 20;
@@ -29,8 +39,8 @@ const PAGE_SIZE = 20;
 // A feed shown again within this time is not read again; the unread count likewise.
 const FRESH_MS = 60_000;
 
-// How long a line about a failed send stays.
-const TROUBLE_MS = 6000;
+// How long a line under the heading stays.
+const LINE_MS = 6000;
 
 export type Page =
   | { id: number; kind: 'person'; person: PersonView }
@@ -42,31 +52,52 @@ export type Page =
 // A page before the stack numbers it.
 type Unnumbered = Page extends infer One ? (One extends Page ? Omit<One, 'id'> : never) : never;
 
-// A question in a window over the app: what it says, an optional note to write, and its keys. The answer is the key
+// A question in a window over the app: what it says, a list to pick one from (the reasons of a report), an optional
+// note to write, and its keys. A key marked needsChoice waits until something is picked. The answer is the key
 // pressed, or null when the window was closed.
 export interface Asking {
   title: string;
   glyph: string;
   says: string;
+  choices?: { value: string; label: string }[];
   note?: { placeholder: string };
-  keys: { label: string; glyph: string; tone: 'primary' | 'danger' | 'plain'; answer: string }[];
-  answered: (answer: string | null, note: string) => void;
+  keys: { label: string; glyph: string; tone: 'primary' | 'danger' | 'plain'; answer: string; needsChoice?: boolean }[];
+  answered: (answer: string | null, note: string, choice: string | null) => void;
+}
+
+export interface Answer {
+  answer: string | null;
+  note: string;
+  choice: string | null;
 }
 
 const me = (): string | null => session.user?.userId || null;
 
+const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
 class Feed {
-  readonly everyone = new FeedList((before) => community.feed(before, PAGE_SIZE), true, 'Rpm_Feed_Empty', false, community);
+  readonly everyone = new FeedList({
+    read: (before) => community.feed(before, PAGE_SIZE),
+    everyone: true,
+    emptyKey: 'Rpm_Feed_Empty',
+    failedKey: 'Rpm_Profile_Offline',
+    postMenus: false,
+    votes: community,
+    takes: () => true,
+  });
   pages = $state.raw<Page[]>([]);
   unread = $state(0);
-  trouble = $state<string | null>(null);
+  // The line under the heading: a thank you, or what went wrong.
+  line = $state.raw<{ words: string; trouble: boolean } | null>(null);
   asking = $state.raw<Asking | null>(null);
+  // The Recommend window, over the app.
+  recommending = $state.raw<RecommendDraft | null>(null);
 
   private ids = 0;
   private closing = false;
   private unreadAsked = 0;
   private markedRead = 0;
-  private troubleUntil: ReturnType<typeof setTimeout> | undefined;
+  private lineUntil: ReturnType<typeof setTimeout> | undefined;
 
   readonly top = $derived(this.pages.at(-1) ?? null);
 
@@ -96,22 +127,153 @@ class Feed {
     }
   }
 
+  // What went wrong, by its string key.
   say(key: string) {
-    clearTimeout(this.troubleUntil);
-    this.trouble = key;
-    this.troubleUntil = setTimeout(() => (this.trouble = null), TROUBLE_MS);
+    this.show(text(key), true);
   }
 
-  ask(question: Omit<Asking, 'answered'>): Promise<{ answer: string | null; note: string }> {
+  // A thank you, or what was done.
+  tell(words: string) {
+    this.show(words, false);
+  }
+
+  private show(words: string, trouble: boolean) {
+    clearTimeout(this.lineUntil);
+    this.line = { words, trouble };
+    this.lineUntil = setTimeout(() => (this.line = null), LINE_MS);
+  }
+
+  ask(question: Omit<Asking, 'answered'>): Promise<Answer> {
+    // A question still open is closed unanswered: one window at a time.
+    this.asking?.answered(null, '', null);
     return new Promise((done) => {
-      this.asking = {
+      const asking: Asking = {
         ...question,
-        answered: (answer, note) => {
-          this.asking = null;
-          done({ answer, note });
+        answered: (answer, note, choice) => {
+          if (this.asking === asking) this.asking = null;
+          done({ answer, note, choice });
         },
       };
+      this.asking = asking;
     });
+  }
+
+  // ── writing ──
+
+  // Sends a post or a reply with the check for words that may offend, and asks the writer when the server holds it
+  // back. Null when the writer chose to change the text.
+  sendChecked<T>(send: (check: boolean) => Promise<T>): Promise<T | null> {
+    return sendChecked(send, async () => {
+      const { answer } = await this.ask({
+        title: text('Feed_MayOffendTitle'),
+        glyph: icons.warning,
+        says: text('Feed_MayOffendBody'),
+        keys: [
+          { label: text('Feed_EditPost'), glyph: icons.edit, tone: 'plain', answer: 'edit' },
+          { label: text('Feed_PostAnyway'), glyph: icons.check, tone: 'primary', answer: 'post' },
+        ],
+      });
+      return answer === 'post';
+    });
+  }
+
+  // A post from a post box: everyone's feed, or the reader's own page.
+  async post(body: string, song: Song | null): Promise<Sent> {
+    try {
+      const post = await this.sendChecked((check) => community.createPost(body, song, { check, recommend: null }));
+      if (!post) return 'kept';
+      this.written(post);
+      return 'sent';
+    } catch {
+      return 'failed';
+    }
+  }
+
+  // A post written here: at the top of everyone's feed and of the reader's own page, in the lists that were read.
+  written(post: Post) {
+    this.everyone.prepend(post);
+    for (const page of this.pages) if (page.kind === 'person' && page.person.own) page.person.prepend(post);
+  }
+
+  // A post deleted here leaves every list.
+  removed(postId: string) {
+    this.everyone.removePost(postId);
+    for (const page of this.pages) if (page.kind === 'person') page.person.removePost(postId);
+  }
+
+  // ── recommendations ──
+
+  // Opens the Recommend window for a song, an album or a station. Only a signed-in reader can recommend.
+  recommend(what: Recommend) {
+    if (!me()) return;
+    const draft: RecommendDraft = new RecommendDraft(what, {
+      community,
+      checked: (send) => this.sendChecked(send),
+      written: (post) => this.written(post),
+      close: () => this.closeRecommend(draft),
+      wait,
+    });
+    this.recommending = draft;
+  }
+
+  closeRecommend(draft: RecommendDraft) {
+    if (this.recommending === draft) this.recommending = null;
+  }
+
+  // What plays now, as something to recommend: the station, or the song. Null when nothing plays.
+  playingNow(): Recommend | null {
+    if (tuner.station) return { kind: 'station', station: tuner.station };
+    const song = playingNow()?.song;
+    return song ? { kind: 'song', song } : null;
+  }
+
+  // ── reports ──
+
+  // Asks why, sends the report with the reason and the note, and thanks the reader. A report that fails says so.
+  // person is the display name of the person reported, or null for something they wrote.
+  private async reportWith(person: string | null, send: (reason: string, note: string | null) => Promise<void>, thanks: string) {
+    const { answer, note, choice } = await this.ask({
+      title: person === null ? text('Report_WhyPost') : text('Report_WhyPerson', person),
+      glyph: icons.flag,
+      says: text('Report_WhyBody'),
+      choices: REPORT_REASONS.map((reason) => ({ value: reason.wire, label: text(reason.label) })),
+      note: { placeholder: text('Report_NotePrompt') },
+      keys: [
+        { label: text('Common_Cancel'), glyph: icons.close, tone: 'plain', answer: 'cancel' },
+        { label: text('Report_Send'), glyph: icons.flag, tone: 'primary', answer: 'send', needsChoice: true },
+      ],
+    });
+    if (answer !== 'send' || !choice) return;
+    try {
+      await send(choice, reportNote(note));
+    } catch {
+      this.say('Rpm_Profile_SendFailed');
+      return;
+    }
+    this.tell(thanks);
+  }
+
+  // Reports a post or a reply.
+  reportPost(send: (reason: string, note: string | null) => Promise<void>) {
+    return this.reportWith(null, send, text('Feed_ReportedPost'));
+  }
+
+  // Reports a person, by their display name.
+  reportUser(name: string, send: (reason: string, note: string | null) => Promise<void>) {
+    return this.reportWith(name, send, text('Feed_ReportedUser', name));
+  }
+
+  // ── a pressed @mention ──
+
+  // Opens the page of the person an @mention names: the server says whose username it is. A name that is nobody's,
+  // or a server that cannot be asked, opens nothing.
+  async openMention(username: string) {
+    try {
+      const found = await profiles.byUsername(username);
+      if (found) this.openPerson(found.userId);
+    } catch {
+      // Nothing opens.
+    }
   }
 
   // ── the stack ──
@@ -172,9 +334,16 @@ class Feed {
 
   openPerson(userId: string) {
     if (!userId || this.personOnTop?.userId === userId) return;
-    const person = new PersonView(userId, userId === me());
+    const person = new PersonView(userId, userId === me(), community, (own) => this.favoritesShared(own));
     this.push({ kind: 'person', person });
     void this.loadPerson(person);
+  }
+
+  // The reader changed their Favourites switch and the server took it: the publisher learns it, and publishes every
+  // heart when it is on.
+  private async favoritesShared(own: Person) {
+    favoritesPublisher.learn(own);
+    if (own.sharesFavorites) await favoritesPublisher.publishAll(own.userId, own.favoritesSince);
   }
 
   private pageOf(person: PersonView): Page | undefined {
@@ -186,16 +355,13 @@ class Feed {
     if (!this.pageOf(person)) return;
     person.profile = profile;
     person.loaded = true;
-    if (profile?.blocked) {
-      person.list = null;
-      return;
-    }
-    await person.list?.readFirst();
+    // A blocked person's page shows the blocked line alone, and no tab is read.
+    if (!profile?.blocked) person.readShown();
   }
 
   // Sends a change to the friendship or the block, then reads the profile again so the page says where things
-  // stand now. readList reads the person's posts again too (after unblocking, when they were hidden).
-  async change(person: PersonView, send: () => Promise<void>, readList = false) {
+  // stand now. A block or an unblock forgets every tab, so each is read again when it is shown.
+  async change(person: PersonView, send: () => Promise<void>) {
     try {
       await send();
     } catch {
@@ -203,14 +369,13 @@ class Feed {
       return;
     }
     if (!this.pageOf(person)) return;
+    const wasBlocked = person.profile?.blocked === true;
     person.profile = (await person.readProfile()) ?? person.profile;
     if (!this.pageOf(person)) return;
-    if (person.profile?.blocked) {
-      // A blocked person's posts are left out: the page shows the blocked line alone.
-      person.list = null;
-      return;
-    }
-    if (readList) await person.listAgain().readFirst();
+    const blocked = person.profile?.blocked === true;
+    if (blocked === wasBlocked) return;
+    person.forget();
+    if (!blocked) person.readShown();
   }
 
   async block(person: PersonView, profile: Person) {
@@ -227,7 +392,7 @@ class Feed {
   }
 
   // The menu of a person's page, from the key in the heading: notifications and the edit page on the reader's own
-  // page; blocking on someone else's.
+  // page; Report user and blocking on someone else's. The report names no post: it is about the person.
   personMenu(x: number, y: number) {
     const person = this.personOnTop;
     const profile = person?.profile;
@@ -236,19 +401,28 @@ class Feed {
       profile.userId === me()
         ? [
             { label: text('Rpm_Notify_Title'), glyph: icons.bell, run: () => this.openNotices() },
-            { label: text('Rpm_Profile_EditPage'), glyph: icons.edit, run: () => this.openEdit(person, profile) },
+            { label: text('Rpm_Profile_EditPage'), glyph: icons.edit, run: () => void this.openEdit(person, profile) },
           ]
-        : profile.blocked
-          ? [{ label: text('Rpm_Profile_Unblock'), glyph: icons.userCheck, run:() => void this.change(person, () => community.unblock(profile.userId), true) }]
-          : [{ label: text('Rpm_Profile_Block'), glyph: icons.none, run: () => void this.block(person, profile) }];
+        : [
+            {
+              label: text('Feed_ReportUser'),
+              glyph: icons.artist,
+              run: () => void this.reportUser(profile.displayName, (reason, note) => community.reportUser(profile.userId, reason, note, null)),
+            },
+            profile.blocked
+              ? { label: text('Rpm_Profile_Unblock'), glyph: icons.userCheck, run: () => void this.change(person, () => community.unblock(profile.userId)) }
+              : { label: text('Rpm_Profile_Block'), glyph: icons.none, run: () => void this.block(person, profile) },
+          ];
     openMenu(entries, x, y);
   }
 
-  // A post's corner menu on a person's page: Delete post on the reader's own, Report on someone else's.
-  postMenu(list: FeedList, entry: FeedEntry, x: number, y: number) {
+  // A post's corner menu on a person's page: Delete post on the reader's own; Report and Report user on someone
+  // else's. The person is reported with the post that led to it.
+  postMenu(entry: FeedEntry, x: number, y: number) {
     const item = entry.item;
-    if (item.kind !== 'post') return;
+    if (item.kind === 'review') return;
     const post = item.post;
+    const from = { ownerId: post.ownerId, postId: post.postId };
     const entries: MenuEntry[] =
       post.ownerId === me()
         ? [
@@ -257,42 +431,33 @@ class Feed {
               glyph: icons.trash,
               run: () =>
                 void community.deletePost(post.postId).then(
-                  () => list.remove(entry),
+                  () => this.removed(post.postId),
                   () => this.say('Rpm_Profile_SendFailed'),
                 ),
             },
           ]
-        : [{ label: text('Artists_WallReport'), glyph: icons.flag, run: () => void this.report((note) => community.reportPost(post.ownerId, post.postId, null, note)) }];
+        : [
+            { label: text('Artists_WallReport'), glyph: icons.flag, run: () => void this.reportPost((reason, note) => community.reportPost(post.ownerId, post.postId, null, reason, note)) },
+            ...(post.authorDeleted
+              ? []
+              : [{ label: text('Feed_ReportUser'), glyph: icons.artist, run: () => void this.reportUser(post.authorName, (reason, note) => community.reportUser(post.ownerId, reason, note, from)) }]),
+          ];
     openMenu(entries, x, y);
-  }
-
-  // The report window for a post or a reply, as the artist wall asks it.
-  async report(send: (note: string | null) => Promise<void>) {
-    const { answer, note } = await this.ask({
-      title: text('Album_ReportTitle'),
-      glyph: icons.flag,
-      says: text('Album_ReportCommentPrompt'),
-      note: { placeholder: text('Album_ReportPlaceholder') },
-      keys: [
-        { label: text('Common_Cancel'), glyph: icons.close, tone: 'plain', answer: 'cancel' },
-        { label: text('Album_ReportSubmit'), glyph: icons.flag, tone: 'primary', answer: 'send' },
-      ],
-    });
-    if (answer !== 'send') return;
-    try {
-      await send(note.trim() || null);
-    } catch {
-      this.say('Rpm_Profile_SendFailed');
-    }
   }
 
   // ── a post with its replies ──
 
   openThread(ownerId: string, postId: string, post: Post | null) {
-    const thread = new ThreadView(ownerId, postId, post, (changed) => {
-      this.everyone.update(changed);
-      for (const page of this.pages) if (page.kind === 'person') page.person.list?.update(changed);
-    });
+    const thread = new ThreadView(
+      ownerId,
+      postId,
+      post,
+      (changed) => {
+        this.everyone.update(changed);
+        for (const page of this.pages) if (page.kind === 'person') page.person.update(changed);
+      },
+      (send) => this.sendChecked(send),
+    );
     this.push({ kind: 'thread', thread });
     void thread.load();
   }
@@ -310,8 +475,21 @@ class Feed {
 
   // ── the edit page ──
 
-  openEdit(person: PersonView, profile: Person) {
-    this.push({ kind: 'edit', draft: new EditDraft(profile, badgeReporter.unlocked), person });
+  // The reader's own profile is read first: only it carries when the display name last changed, which the name card
+  // needs. Without an answer the page opens with what the page shows, and a change made too soon is refused by the
+  // server instead.
+  async openEdit(person: PersonView, profile: Person) {
+    const pages = this.pages;
+    let own: Person | null = null;
+    try {
+      own = await community.ownPerson();
+    } catch {
+      // The page opens with what it has.
+    }
+    // Dropped when a page opened or closed while the profile was read.
+    if (this.pages !== pages) return;
+    const draft = new EditDraft(own ?? profile, badgeReporter.unlocked, { profiles, community, clock: Date.now, wait });
+    this.push({ kind: 'edit', draft, person });
   }
 
   // Saves the edit page, closes it once saved, and reads the profile again.

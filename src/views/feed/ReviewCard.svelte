@@ -9,7 +9,7 @@
   import Face from './Face.svelte';
   import HalfStars from './HalfStars.svelte';
   import { insideKey, quoted } from './parts';
-  import ReviewCover from './ReviewCover.svelte';
+  import FeedCover from './FeedCover.svelte';
   import VoteKeys from './VoteKeys.svelte';
 
   let {
@@ -47,18 +47,18 @@
     {#if opensPerson}
       <button class="plain author" aria-label={name} onclick={() => onPerson?.(review.userId)}>
         <Face userId={review.userId} hasAvatar={review.hasAvatar} {name} size={32} />
-        <Byline {name} millis={review.createdAt} gold={review.authorSupporter} />
+        <Byline {name} millis={review.createdAt} gold={review.authorSupporter} developer={review.authorDeveloper} />
       </button>
     {:else}
       <span class="author">
         <Face userId={review.authorDeleted ? null : review.userId} hasAvatar={review.hasAvatar} {name} size={32} />
-        <Byline {name} millis={review.createdAt} gold={review.authorSupporter} />
+        <Byline {name} millis={review.createdAt} gold={review.authorSupporter} developer={review.authorDeveloper} />
       </span>
     {/if}
   {/if}
 
   <div class="wrap">
-    <span class="beside"><ReviewCover {review} edge={120} /></span>
+    <span class="beside"><FeedCover artist={review.albumArtist} album={review.albumTitle} edge={120} /></span>
     <p class="title">{review.albumTitle}</p>
     <p class="artist">{review.albumYear > 0 ? `${review.albumArtist}, ${review.albumYear}` : review.albumArtist}</p>
     {#if review.rating > 0 || !showAuthor}

@@ -1,11 +1,13 @@
 <script lang="ts">
   // The box a post or a reply is written in, as on the phones: the text, the Post key at its right, and for a post
   // "Add the song I'm playing" while something plays. Post can be pressed while there is text and nothing is being
-  // sent. A failed send keeps the text and says so under the box.
+  // sent. A failed send keeps the text and says so under the box. A post held back because some words may offend, and
+  // which the writer chose to change, keeps the text and says nothing.
   import { onMount } from 'svelte';
 
   import { LONGEST_POST, type Song } from '../../api/community';
   import { playingNow } from '../../app';
+  import type { Sent } from '../../social/checked';
   import { text } from '../../strings/loc';
   import { songLine } from './parts';
 
@@ -16,8 +18,8 @@
     focus = false,
   }: {
     prompt: string;
-    // Sends the text, with the song when it was asked for. Answers whether it was sent; the box is emptied only then.
-    onSend: (body: string, song: Song | null) => Promise<boolean>;
+    // Sends the text, with the song when it was asked for. The box is emptied only when it was sent.
+    onSend: (body: string, song: Song | null) => Promise<Sent>;
     // Offer to add the song playing (posts only).
     offerSong: boolean;
     // Put the caret in the box when it opens (a reply under a reply).
@@ -52,12 +54,14 @@
     failed = false;
     const sent = await onSend(said, offerSong && withSong ? (playingNow()?.song ?? null) : null);
     sending = false;
-    if (sent) {
+    if (sent === 'sent') {
       body = '';
       withSong = false;
       queueMicrotask(grow);
-    } else {
+    } else if (sent === 'failed') {
       failed = true;
+    } else {
+      box?.focus();
     }
   }
 </script>

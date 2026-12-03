@@ -4,7 +4,10 @@ import { CloudClient } from './api/cloud';
 import { Community, type Song } from './api/community';
 import { BadgeReporter } from './social/badge-report';
 import { Faces } from './social/faces';
+import { FavoritesPublisher } from './social/favorites-publisher';
 import { FeedCovers } from './social/feed-covers';
+import { changeOfHeart, everyHeart } from './social/hearts';
+import { PresenceBeat } from './social/presence';
 import { ListeningShare, type Playing } from './social/listening';
 import { Api } from './api/http';
 import { Profiles } from './api/profile';
@@ -39,6 +42,7 @@ import { CoverSearch } from './import/cover-search';
 import { ReleaseLookup } from './import/release';
 import { Catalogue } from './library/catalogue';
 import { Covers } from './library/covers';
+import { ListPlays, listPlayKey, type CountedList } from './library/list-plays';
 import { Playlists } from './library/playlists';
 import { PlayLog } from './library/plays';
 import { browserPlays } from './library/plays-store';
@@ -63,6 +67,22 @@ export const catalogue = new Catalogue(
   })(),
 );
 export const playLog = new PlayLog(browserPlays);
+export const listPlays = new ListPlays(
+  (() => {
+    try {
+      return localStorage;
+    } catch {
+      return null;
+    }
+  })(),
+);
+
+// Counts one start of a whole list: its Play key, Shuffle, Play in its menu, or a song pressed on its page. Null is
+// a group of songs that is not a list (Now playing, a folder), and counts nothing. See list-plays.ts.
+export function startedList(list: CountedList | null) {
+  const key = list ? listPlayKey(list) : null;
+  if (key) listPlays.note(key, Date.now());
+}
 catalogue.playsOf = (album) => {
   const plays = playLog.everythingPlayed();
   return album.tracks.reduce((sum, track) => sum + (plays.get(track.rpmId)?.plays ?? 0), 0);
@@ -75,7 +95,8 @@ let syncedAt = 0;
 export function syncPlays() {
   if (Date.now() - syncedAt < THROTTLE_SYNC_MS) return;
   syncedAt = Date.now();
-  void playLog.sync(cloud, `web-${installId()}`);
+  // The lists' starts under the same device id as the listens, as every app sends them.
+  void playLog.sync(cloud, `web-${installId()}`).then(() => listPlays.sync(cloud, `web-${installId()}`));
 }
 
 // One level for the player and the radio. Reading localStorage throws where the browser blocks site data.
@@ -211,3 +232,56 @@ catalogue.onChange(() => {
     badgeReporter.note(catalogue.albums);
   }, BADGES_AFTER_MS);
 });
+
+const signedIn = (): string | null => session.user?.userId || null;
+
+// What this browser last published the hearts under, per account: the profile's favoritesSince.
+const PUBLISHED_PREFIX = 'rpm.favoritesPublishedFor.';
+const published = {
+  get(userId: string): number {
+    try {
+      return Number(localStorage.getItem(PUBLISHED_PREFIX + userId)) || 0;
+    } catch {
+      return 0;
+    }
+  },
+  set(userId: string, since: number) {
+    try {
+      localStorage.setItem(PUBLISHED_PREFIX + userId, String(since));
+    } catch {
+      // Published again on the next visit.
+    }
+  },
+};
+
+// The hearts the collection holds, for the first publish. The record marks are read again first: a publish without
+// them would leave the records off the page for good, so a failed read stops it until the next visit.
+async function heartsNow() {
+  if (!(await favorites.readAlbums())) throw new Error('The record marks could not be read.');
+  return everyHeart(catalogue.albums, (track) => favorites.marks.markOf(track.rpmId), (albums) => favorites.albumsMarked(albums), Date.now());
+}
+
+export const favoritesPublisher = new FavoritesPublisher(community, heartsNow, published, signedIn);
+favorites.onHeart((heart) => {
+  const change = changeOfHeart(heart, Date.now());
+  if (change) favoritesPublisher.changed(change);
+});
+
+// The first publish runs once the library of an account is read.
+let heartsCheckedFor = '';
+catalogue.onChange(() => {
+  const userId = signedIn();
+  if (catalogue.state !== 'ready' || !userId || heartsCheckedFor === userId) return;
+  heartsCheckedFor = userId;
+  void favoritesPublisher.check();
+});
+
+export const presence = new PresenceBeat(community, signedIn);
+session.onLeaving(() => presence.leave());
+
+// A sign-in or a sign-out: nothing learned about the last account holds.
+export function socialAccountChanged() {
+  favoritesPublisher.forget();
+  heartsCheckedFor = '';
+  presence.accountChanged();
+}

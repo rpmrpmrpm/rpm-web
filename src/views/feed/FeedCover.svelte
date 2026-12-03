@@ -1,32 +1,34 @@
 <script lang="ts">
-  // The cover square on a review: the record glyph, with the picture over it once there is one. The reader's own
-  // copy's cover when the record is in the collection, else the first cover the search finds (FeedCovers).
-  import type { FeedReview } from '../../api/community';
+  // The cover square on a review, a recommendation or a favourite: the record glyph, with the picture over it once
+  // there is one. The reader's own copy's cover when the record is in the collection, else the first cover the search
+  // finds (FeedCovers).
   import { covers, coverSearch, feedCovers } from '../../app';
   import { icons } from '../../design/icons';
   import { ownCopy } from '../../social/feed-covers';
   import { library } from '../../state.svelte';
 
-  let { review, edge }: { review: FeedReview; edge: number } = $props();
+  // album: the record's title. A song's cover is its album's.
+  let { artist, album, edge }: { artist: string; album: string; edge: number } = $props();
 
   let picture = $state<string | null>(null);
 
-  async function find(wanted: FeedReview): Promise<string | null> {
-    const own = ownCopy(library.albums, wanted.albumTitle, wanted.albumArtist);
+  async function find(artist: string, album: string): Promise<string | null> {
+    if (!album) return null;
+    const own = ownCopy(library.albums, album, artist);
     if (own) {
       // The store's 256 size, sharp on a screen that draws two pixels to the point.
       const url = await covers.url(own, 256);
       if (url) return url;
     }
-    const address = await feedCovers.found(wanted.albumArtist, wanted.albumTitle);
+    const address = await feedCovers.found(artist, album);
     return address ? coverSearch.shown(address) : null;
   }
 
   $effect(() => {
-    const wanted = review;
+    const wanted = { artist, album };
     let current = true;
     picture = null;
-    void find(wanted).then((url) => {
+    void find(wanted.artist, wanted.album).then((url) => {
       if (current) picture = url;
     });
     return () => {
@@ -57,7 +59,7 @@
 
   .icon {
     color: rgb(255 255 255 / 0.227);
-    font-size: 28px;
+    font-size: calc(var(--edge) * 0.24);
   }
 
   img {

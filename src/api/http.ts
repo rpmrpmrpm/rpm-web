@@ -8,6 +8,9 @@ export class ApiError extends Error {
     message: string,
     // For a 503 that names a Retry-After: the API is still asking, and says when to ask again.
     readonly retryAfterMs: number | null = null,
+    // What a refusal (400, 409, 422) says in its body, as JSON: why the server refused, for the caller to tell
+    // the reader. Null for other failures and for a body that is not JSON.
+    readonly said: unknown = null,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -33,6 +36,8 @@ export interface CallOptions {
   signal?: AbortSignal;
   // Read past the browser's cache: the one re-ask after a partial answer.
   fresh?: boolean;
+  // The browser finishes the request after the page is closed: the last call made as a tab closes.
+  keepalive?: boolean;
 }
 
 // What the rpm API says about an answer: whether it is only part of one, and how long to wait before asking again.
@@ -87,6 +92,9 @@ export interface Reply<T> {
 export async function lastOf<T>(reply: Reply<T>): Promise<Reply<T>> {
   return (reply.later ? await reply.later : null) ?? reply;
 }
+
+// The answers whose body says why the server refused.
+const REFUSALS = new Set([400, 409, 422]);
 
 const ATTEMPTS = 3;
 const FIRST_WAIT_MS = 400;
@@ -197,6 +205,7 @@ export class Api {
         body,
         signal: options.signal,
         ...(options.fresh ? { cache: 'no-store' as const } : {}),
+        ...(options.keepalive ? { keepalive: true } : {}),
       });
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
@@ -204,9 +213,10 @@ export class Api {
     }
   }
 
-  private checked(path: string, response: Response): Response {
+  private async checked(path: string, response: Response): Promise<Response> {
     if (response.ok) return response;
     const retryAfter = response.status === 503 ? response.headers.get('Retry-After') : null;
-    throw new ApiError(response.status, `${path} answered ${response.status}.`, retryAfter === null ? null : waitMs(retryAfter, Date.now()));
+    const said = REFUSALS.has(response.status) ? await response.json().catch(() => null) : null;
+    throw new ApiError(response.status, `${path} answered ${response.status}.`, retryAfter === null ? null : waitMs(retryAfter, Date.now()), said);
   }
 }

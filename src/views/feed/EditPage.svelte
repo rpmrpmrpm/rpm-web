@@ -1,14 +1,16 @@
 <script lang="ts">
-  // The reader's edit page, as on the phones: one column of cards (display name, profile photo, banner, what the page
-  // is drawn on, badge and its colour) with Save at the foot. Nothing is sent until Save. Leaving with changes asks
-  // whether to apply them (Feed.back).
+  // The reader's edit page, as on the phones: one column of cards (the @username, the display name, the description,
+  // profile photo, banner, what the page is drawn on, badge and its colour) with Save at the foot. Nothing is sent
+  // until Save. Leaving with changes asks whether to apply them (Feed.back).
   import { faces } from '../../app';
+  import { icons } from '../../design/icons';
   import { BADGE_COLOURS, BADGES, badgeOf } from '../../social/badges';
   import { GROUND_CHOICES, GROUND_COLOURS, groundWire, hex, type Ground } from '../../social/ground';
-  import { text } from '../../strings/loc';
+  import { bio, displayName, username } from '../../social/names';
+  import { currentLanguage, text } from '../../strings/loc';
+  import type { EditDraft } from './edit-draft.svelte';
   import Face from './Face.svelte';
   import { feed } from './feed.svelte';
-  import type { EditDraft } from './feed-pages.svelte';
 
   let { draft }: { draft: EditDraft } = $props();
 
@@ -36,6 +38,26 @@
   const chosenColour = $derived(draft.colour || BADGE_COLOURS[0]!);
   const wire = $derived(groundWire(draft.ground));
 
+  // The line under the username field, and whether it says something is wrong (red) or free (the developers' green).
+  const usernameLine = $derived.by((): { words: string; tone: 'quiet' | 'bad' | 'good' } => {
+    switch (draft.usernameCheck) {
+      case 'invalid':
+        return { words: text('Profile_UsernameRules'), tone: 'bad' };
+      case 'checking':
+        return { words: text('Profile_UsernameChecking'), tone: 'quiet' };
+      case 'free':
+        return { words: text('Profile_UsernameFree', draft.username), tone: 'good' };
+      case 'taken':
+        return { words: text('Profile_UsernameTaken', draft.username), tone: 'bad' };
+      case 'offensive':
+        return { words: text('Profile_NameNotAllowed'), tone: 'bad' };
+      default:
+        return { words: text('Profile_UsernameRules'), tone: 'quiet' };
+    }
+  });
+
+  const nextChange = $derived(new Date(draft.nameNextChangeAt).toLocaleDateString(currentLanguage(), { day: 'numeric', month: 'long', year: 'numeric' }));
+
   const groundOf = (id: string | null): Ground => (id === null ? { kind: 'standard' } : { kind: 'backdrop', id });
 
   function picked(event: Event, asBanner: boolean) {
@@ -51,8 +73,53 @@
     <h3 class="title">{text('Rpm_Profile_EditPage')}</h3>
 
     <section class="card">
+      <h4>{text('Profile_Username')}</h4>
+      {#if draft.usernameChosen}
+        <p class="chosen"><i class="icon">{icons.lock}</i>@{draft.usernameChosen}</p>
+        <p class="note">{text('Profile_UsernameLocked')}</p>
+      {:else}
+        <label class="at-field">
+          <span class="at">@</span>
+          <input
+            class="field"
+            maxlength={username.most}
+            autocapitalize="none"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label={text('Profile_Username')}
+            value={draft.username}
+            oninput={(event) => {
+              draft.typeUsername(event.currentTarget.value);
+              event.currentTarget.value = draft.username;
+            }}
+          />
+        </label>
+        <p class="note {usernameLine.tone}">{usernameLine.words}</p>
+        <p class="note">{text('Profile_UsernameForGood')}</p>
+      {/if}
+    </section>
+
+    <section class="card">
       <h4>{text('Rpm_Profile_Name')}</h4>
-      <input class="field" maxlength="40" aria-label={text('Rpm_Profile_Name')} bind:value={draft.name} />
+      <input class="field" maxlength={displayName.most} aria-label={text('Rpm_Profile_Name')} disabled={draft.nameLocked} bind:value={draft.name} />
+      <p class="note">{draft.nameLocked ? text('Profile_NameNextChange', nextChange) : text('Profile_NameEvery')}</p>
+    </section>
+
+    <section class="card">
+      <h4>{text('Profile_Bio')}</h4>
+      <textarea
+        class="field bio"
+        rows="4"
+        spellcheck="true"
+        placeholder={text('Profile_BioPrompt')}
+        aria-label={text('Profile_Bio')}
+        value={draft.bio}
+        oninput={(event) => {
+          draft.typeBio(event.currentTarget.value);
+          if (event.currentTarget.value !== draft.bio) event.currentTarget.value = draft.bio;
+        }}
+      ></textarea>
+      <p class="note count">{text('Profile_BioCount', bio.count(draft.bio))}</p>
     </section>
 
     <section class="card">
@@ -185,6 +252,59 @@
     color: rgb(255 255 255 / 0.8);
     font-size: var(--feed-section);
     font-weight: 600;
+  }
+
+  .note {
+    margin: 0;
+    color: rgb(255 255 255 / 0.533);
+    font-size: var(--feed-meta);
+  }
+
+  .note.bad {
+    color: var(--error);
+  }
+
+  .note.good {
+    color: var(--feed-developer);
+  }
+
+  .count {
+    align-self: flex-end;
+  }
+
+  .chosen {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin: 0;
+    color: #fff;
+    font-size: var(--feed-body);
+    font-weight: 600;
+  }
+
+  .chosen .icon {
+    color: rgb(255 255 255 / 0.6);
+    font-size: 11px;
+  }
+
+  .at-field {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .at {
+    color: rgb(255 255 255 / 0.6);
+    font-size: var(--feed-body);
+  }
+
+  .at-field .field {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .bio {
+    resize: vertical;
   }
 
   .photo-row {

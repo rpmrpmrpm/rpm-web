@@ -32,6 +32,8 @@
         const badge = badgeOf(notice.badgeId);
         return text('Rpm_Notify_Badge', badge ? text(badge.name) : (notice.badgeId ?? ''));
       }
+      case 'mention':
+        return text('Rpm_Notify_Mention', notice.fromName);
     }
   }
 
@@ -40,6 +42,8 @@
     if (insideKey(event)) return;
     const me = session.user?.userId ?? '';
     if ((notice.kind === 'reply' || notice.kind === 'vote') && notice.postId) feed.openThread(notice.ownerId || me, notice.postId, null);
+    // A mention opens the post it is in, on whoever's page that is; the mentioner's page when the post is not named.
+    else if (notice.kind === 'mention' && notice.postId && notice.ownerId) feed.openThread(notice.ownerId, notice.postId, null);
     else if (notice.kind === 'badge') feed.openPerson(me);
     else if (notice.fromUserId) feed.openPerson(notice.fromUserId);
   }

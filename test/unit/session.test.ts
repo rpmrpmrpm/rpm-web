@@ -214,6 +214,28 @@ describe('signing out', () => {
   });
 });
 
+describe('leaving the account', () => {
+  it('lets what must be said while the token works go first, and waits for it no more than two seconds', async () => {
+    const { session } = make(signedIn);
+    await session.restore();
+    const tokens: (string | null)[] = [];
+    session.onLeaving(async () => {
+      tokens.push(await session.accessToken());
+    });
+    session.onLeaving(() => new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      const leaving = session.signOut();
+      await vi.advanceTimersByTimeAsync(2000);
+      await leaving;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(tokens).toEqual(['token']);
+    expect(session.state).toBe('signed-out');
+  });
+});
+
 describe('the code from a beta mail', () => {
   const newcomer = { ...me, grSupporter: false, grTester: false };
 

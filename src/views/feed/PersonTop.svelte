@@ -1,7 +1,8 @@
 <script lang="ts">
   // The top of a person's page, as on the phones: the banner, the photo over its foot (a gold ring for a supporter),
-  // the name with the supporter's heart, the badge, the size of the collection, when they joined, and what they
-  // are playing. What stands under it (the friend keys, or the blocked line) comes from the page.
+  // the online dot and the name with the supporter's heart or the developer's mark, the @username, the developer pill,
+  // the badge, the description, the size of the collection, when they joined, and what they are playing. What stands
+  // under it (the friend keys, or the blocked line) comes from the page.
   import type { Snippet } from 'svelte';
 
   import type { Person } from '../../api/community';
@@ -15,8 +16,21 @@
   import BadgePill from './BadgePill.svelte';
   import Face from './Face.svelte';
   import { songLine } from './parts';
+  import PostText from './PostText.svelte';
 
-  let { person, below }: { person: Person; below?: Snippet } = $props();
+  let {
+    person,
+    online,
+    onMention,
+    below,
+  }: {
+    person: Person;
+    // The dot left of the name: green while they use rpm, grey when not; null draws none.
+    online: boolean | null;
+    // Opens the page of the person an @mention in the description names; null leaves the mentions still.
+    onMention: ((username: string) => void) | null;
+    below?: Snippet;
+  } = $props();
 
   let banner = $state<string | null>(null);
 
@@ -52,11 +66,19 @@
     </span>
   </div>
 
-  <p class="name" class:gold={person.supporter}>
+  <p class="name" class:gold={person.supporter && !person.developer} class:developer={person.developer}>
+    {#if online !== null}
+      {@const label = text(online ? 'Rpm_Profile_PresenceOnline' : 'Rpm_Profile_PresenceOffline')}
+      <span class="dot" class:online role="img" aria-label={label} title={label}></span>
+    {/if}
     <span>{person.displayName}</span>
-    {#if person.supporter}<i class="icon">{icons.heart}</i>{/if}
+    {#if person.supporter}<i class="icon heart">{icons.heart}</i>{/if}
+    {#if person.developer}<i class="icon mark" role="img" aria-label={text('Profile_Developer')}>{icons.code}</i>{/if}
   </p>
+  {#if person.username}<p class="username">@{person.username}</p>{/if}
+  {#if person.developer}<p class="developer-pill"><i class="icon">{icons.code}</i>{text('Profile_Developer')}</p>{/if}
   {#if badge}<div class="badge"><BadgePill name={text(badge.name)} colour={person.badgeColour} /></div>{/if}
+  {#if person.bio.trim()}<PostText body={person.bio} {onMention} large />{/if}
   {#if counts}<p class="counts">{counts}</p>{/if}
   {#if person.createdAt > 0}<p class="since">{text('Rpm_Profile_MemberSince', monthAndYear(person.createdAt))}</p>{/if}
   {#if person.listening}
@@ -128,8 +150,55 @@
     color: var(--feed-gold);
   }
 
-  .name .icon {
+  .name .heart {
+    color: var(--feed-gold);
     font-size: 16px;
+  }
+
+  .name.developer,
+  .name .mark {
+    color: var(--feed-developer);
+  }
+
+  .name .mark {
+    font-size: 15px;
+  }
+
+  .dot {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: rgb(255 255 255 / 0.35);
+  }
+
+  .dot.online {
+    background: #34c759;
+  }
+
+  .username {
+    color: rgb(255 255 255 / 0.667);
+    font-size: var(--feed-body);
+    user-select: text;
+  }
+
+  /* The developers' colour on a faint wash of it, as the phones draw it. */
+  .developer-pill {
+    display: inline-flex;
+    gap: 7px;
+    align-items: center;
+    margin-top: 6px;
+    padding: 5px 12px;
+    border: 1px solid rgb(108 240 194 / 0.6);
+    border-radius: 14px;
+    background: rgb(108 240 194 / 0.14);
+    color: var(--feed-developer);
+    font-size: var(--feed-body);
+    font-weight: 600;
+  }
+
+  .developer-pill .icon {
+    font-size: 11px;
   }
 
   .badge {

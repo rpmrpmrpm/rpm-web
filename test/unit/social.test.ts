@@ -34,6 +34,15 @@ const person = (over: Partial<Person> = {}): Person => ({
   badgeColour: '',
   sharesListening: true,
   pageGround: '',
+  username: '',
+  displayNameChangedAt: 0,
+  developer: false,
+  bio: '',
+  sharesFavorites: false,
+  favoritesSince: 0,
+  sharesPresence: false,
+  online: null,
+  glow: true,
   ...over,
 });
 

@@ -3,12 +3,15 @@
 // (the folder, the disc, the local copy) and what is not built here (the DJ, sharing) is left out, rather than
 // shown greyed for good.
 
-import { favorites, player, playlists } from '../../app';
+import type { Recommend } from '../../api/community';
+import { favorites, player, playlists, session } from '../../app';
 import type { CloudTrack } from '../../api/wire';
 import { icons } from '../../design/icons';
 import type { CloudAlbum } from '../../library/albums';
 import { foldersIn, type CloudPlaylist } from '../../library/playlists';
+import { recommendOfAlbum, recommendOfTrack } from '../../social/recommend-of';
 import { text } from '../../strings/loc';
+import { feed } from '../feed/feed.svelte';
 import type { MenuEntry, MenuItem } from '../menu/menu.svelte';
 import { openMenu, tidy } from '../menu/menu.svelte';
 
@@ -69,6 +72,12 @@ function toPlaylist(tracks: readonly CloudTrack[], label: string, nowPlaying: bo
   };
 }
 
+// Recommend, for a signed-in reader: it posts the item on their page with a note. Nothing for an item without a name.
+export function recommendEntry(what: Recommend | null): MenuEntry[] {
+  if (!what || !session.user) return [];
+  return [{ label: text('Rpm_Profile_Recommend'), glyph: icons.bullhorn, run: () => feed.recommend(what) }];
+}
+
 export async function albumMenu(album: CloudAlbum, place: 'collection' | 'page'): Promise<MenuEntry[]> {
   readPlaylists();
   const tracks = album.tracks;
@@ -91,6 +100,7 @@ export async function albumMenu(album: CloudAlbum, place: 'collection' | 'page')
     { label: text('AlbumMenu_EditAlbum'), glyph: icons.pen, run: () => (asked.editing = { kind: 'album', album }) },
     { label: text('AlbumMenu_Favorite'), glyph: icons.heart, outline: !loved, run: () => void favorites.markAlbum(album, !loved) },
     { label: text('AlbumMenu_WriteReview'), glyph: icons.edit, run: () => (asked.reviewing = album) },
+    ...recommendEntry(recommendOfAlbum(album)),
     'rule',
     { label: text('Delete_Cloud'), glyph: icons.trash, run: () => (asked.deleting = { tracks, name: album.album, wholeAlbum: true }) },
   ];
@@ -107,6 +117,7 @@ export function trackMenu(track: CloudTrack, list: readonly CloudTrack[], index:
     toPlaylist([track], text('Playlists_AddToPlaylist'), false),
     'rule',
     { label: text(on ? 'Track_UnsetFavorite' : 'Track_SetFavorite'), glyph: icons.heart, outline: !on, run: () => void favorites.mark(track, !on) },
+    ...recommendEntry(recommendOfTrack(track)),
     'rule',
     { label: text('Review_CtxEditTrack'), glyph: icons.edit, run: () => (asked.editing = { kind: 'track', track }) },
     ...(options.album ? [{ label: text('AlbumEdit_MenuEdit'), glyph: icons.album, run: () => (asked.editing = { kind: 'album', album: options.album! }) }] : []),

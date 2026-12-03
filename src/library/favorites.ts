@@ -88,8 +88,12 @@ const settingsOfMark = (mark: StoredMark): RecordSettings => ({
   seriesVolume: (mark.series?.trim() && mark.seriesVolume?.trim()) || null,
 });
 
+// A heart that changed here and that the store took: a song with its stamp in ticks, or a record.
+export type Heart = { kind: 'song'; track: CloudTrack; on: boolean; at: number } | { kind: 'album'; album: CloudAlbum; on: boolean };
+
 export class Favorites {
   readonly marks = new FavoriteMarks();
+  private readonly hearts = new Set<(heart: Heart) => void>();
   private albumKeys = new Set<string>();
   private classicalKeys = new Set<string>();
   // Only the records some device has set the settings on. A record with no entry has said nothing.
@@ -109,21 +113,33 @@ export class Favorites {
     for (const listener of this.listeners) listener();
   }
 
+  // Hears every heart changed here once the store took it: the profile page's favourites are sent from these.
+  onHeart(listener: (heart: Heart) => void): () => void {
+    this.hearts.add(listener);
+    return () => this.hearts.delete(listener);
+  }
+
+  private told(heart: Heart) {
+    for (const listener of this.hearts) listener(heart);
+  }
+
   readTracks(tracks: readonly CloudTrack[]) {
     this.marks.read(tracks);
     this.changed();
   }
 
-  // A failed read keeps the marks already held.
-  async readAlbums() {
+  // Answers whether the marks were read. A failed read keeps the marks already held.
+  async readAlbums(): Promise<boolean> {
     try {
       const marks = await this.api.json('cloud/album-marks', (raw) => (raw as { albums?: StoredMark[] }).albums ?? []);
       this.albumKeys = new Set(marks.filter((mark) => mark.favorite).map((mark) => mark.albumKey));
       this.classicalKeys = new Set(marks.filter((mark) => mark.classical === true).map((mark) => mark.albumKey));
       this.settings = new Map(marks.filter((mark) => (mark.settingsAt ?? 0) > 0).map((mark) => [mark.albumKey, settingsOfMark(mark)]));
       this.changed();
+      return true;
     } catch {
       // Asked again on the next visit.
+      return false;
     }
   }
 
@@ -187,6 +203,7 @@ export class Favorites {
     this.changed();
     try {
       await this.api.call(`cloud/track-mark/${encodeURIComponent(track.rpmId)}`, { method: 'PUT', body: { favorite: on, favoritedAt: on ? at : 0 } });
+      this.told({ kind: 'song', track, on, at });
       return true;
     } catch {
       this.marks.note(track.rpmId, before.on, before.at);
@@ -209,14 +226,17 @@ export class Favorites {
   async markAlbum(album: CloudAlbum, on: boolean) {
     const spellings = await coverSpellings(album.tracks);
     const keys = on ? spellings.slice(0, 1) : spellings.filter((key) => this.albumKeys.has(key));
+    let taken = false;
     for (const key of keys) {
       this.setAlbumKey(key, on);
       try {
         await this.api.call(`cloud/album-mark/${key}`, { method: 'PUT', body: { favorite: on, favoritedAt: on ? utcTicks(this.clock()) : 0 } });
+        taken = true;
       } catch {
         this.setAlbumKey(key, !on);
       }
     }
+    if (taken) this.told({ kind: 'album', album, on });
   }
 
   private setAlbumKey(key: string, on: boolean) {

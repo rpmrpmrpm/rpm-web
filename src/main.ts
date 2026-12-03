@@ -2,7 +2,7 @@ import { mount } from 'svelte';
 
 import App from './App.svelte';
 import { keepCodeFromAddress } from './api/beta-code';
-import { api, catalogue, covers, favorites, importQueue, playLog, queueKeeper, session, syncPlays } from './app';
+import { api, catalogue, covers, favorites, importQueue, listPlays, playLog, presence, queueKeeper, session, socialAccountChanged, syncPlays } from './app';
 import './design/base.css';
 import { endOpening } from './opening';
 import { captureCrashes, sendHeldCrashes } from './report/report';
@@ -35,14 +35,17 @@ function accountChanged() {
   const userId = session.user?.userId ?? '';
   if (userId === opened) return;
   opened = userId;
+  socialAccountChanged();
   if (userId) {
     void catalogue.open(userId);
+    listPlays.open(userId);
     void playLog.open(userId).then(syncPlays);
     void queueKeeper.open(userId);
     void favorites.readAlbums();
   } else {
     catalogue.close();
     playLog.close();
+    listPlays.close();
     covers.forget();
     favorites.forget();
     queueKeeper.close();
@@ -80,6 +83,12 @@ else {
     endOpening();
   });
 }
+
+// Closing the tab takes the online dot away at once. A tab brought back from the browser's page history beats again.
+addEventListener('pagehide', () => void presence.leave());
+addEventListener('pageshow', (event) => {
+  if (event.persisted && presence.shares) presence.learn(true);
+});
 
 addEventListener('focus', () => {
   catalogue.focused();

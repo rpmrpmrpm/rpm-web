@@ -1,12 +1,15 @@
 <script lang="ts">
-  // A post as a card: photo, name and time, the text, the song that was playing, the votes and the reply count.
-  // Room inside the card follows the phones' cards. A press on the card that is not on a key opens its thread.
+  // A post as a card: photo, name and time, the text, the song that was playing, the votes and the reply count. A
+  // recommendation draws the item in place of the song, then the note when there is one. Room inside the card follows
+  // the phones' cards. A press on the card that is not on a key (an @mention is one) opens its thread.
   import type { Post } from '../../api/community';
   import { icons } from '../../design/icons';
   import { text } from '../../strings/loc';
   import Byline from './Byline.svelte';
   import Face from './Face.svelte';
   import { insideKey, songLine } from './parts';
+  import PostText from './PostText.svelte';
+  import RecommendBlock from './RecommendBlock.svelte';
   import VoteKeys from './VoteKeys.svelte';
 
   let {
@@ -16,6 +19,7 @@
     onPerson,
     onOpen,
     onMenu,
+    onMention,
   }: {
     post: Post;
     canVote: boolean;
@@ -26,6 +30,8 @@
     onOpen: (() => void) | null;
     // Opens the post's menu at a point, from the key in its corner; null draws no key.
     onMenu: ((x: number, y: number) => void) | null;
+    // Opens the page of the person an @mention names; null leaves the mentions coloured but not pressable.
+    onMention: ((username: string) => void) | null;
   } = $props();
 
   const name = $derived(post.authorDeleted ? text('Community_DeletedUser') : post.authorName);
@@ -56,13 +62,18 @@
   <div class="text">
     <div class="by" class:roomy={onMenu}>
       {#if opensPerson}
-        <button class="plain" onclick={() => onPerson?.(post.ownerId)}><Byline {name} millis={post.createdAt} gold={post.authorSupporter} /></button>
+        <button class="plain" onclick={() => onPerson?.(post.ownerId)}><Byline {name} millis={post.createdAt} gold={post.authorSupporter} developer={post.authorDeveloper} /></button>
       {:else}
-        <Byline {name} millis={post.createdAt} gold={post.authorSupporter} />
+        <Byline {name} millis={post.createdAt} gold={post.authorSupporter} developer={post.authorDeveloper} />
       {/if}
     </div>
-    <p class="body">{post.body}</p>
-    {#if post.song}
+    {#if post.recommend}
+      <RecommendBlock what={post.recommend} pressable />
+      {#if post.body.trim()}<PostText body={post.body} {onMention} />{/if}
+    {:else}
+      <PostText body={post.body} {onMention} />
+    {/if}
+    {#if !post.recommend && post.song}
       <p class="song"><i class="icon">{icons.play}</i><span>{songLine(post.song)}</span></p>
     {/if}
     <div class="foot">
@@ -116,15 +127,6 @@
   /* Room at the right for the corner key, so a long name ends before it. */
   .by.roomy {
     margin-right: 24px;
-  }
-
-  .body {
-    margin: 0;
-    color: rgb(255 255 255 / 0.9);
-    font-size: var(--feed-body);
-    line-height: var(--feed-line);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
 
   .song {
