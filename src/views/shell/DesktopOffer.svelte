@@ -33,7 +33,7 @@
       <a href={OPEN_ADDRESS} target={openTarget} onclick={opened}>{text('Web_DesktopOpen')}</a>
     {/if}
     {#if !here}
-      <DesktopGet plain onTrouble={(trouble) => (note = trouble)} />
+      <DesktopGet plain />
     {/if}
   </aside>
 {/if}

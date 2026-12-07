@@ -1,7 +1,6 @@
 import { mount } from 'svelte';
 
 import App from './App.svelte';
-import { keepCodeFromAddress } from './api/beta-code';
 import { api, catalogue, covers, favorites, importQueue, listPlays, playLog, presence, queueKeeper, session, socialAccountChanged, syncPlays } from './app';
 import './design/base.css';
 import { endOpening } from './opening';
@@ -9,7 +8,6 @@ import { captureCrashes, sendHeldCrashes } from './report/report';
 import { chooseLanguage, loadStrings, pickedLanguage } from './strings/loc';
 
 captureCrashes();
-keepCodeFromAddress();
 
 // The loopback return is always on 127.0.0.1. A sign-in started on localhost, which is another site to the browser
 // with its own storage and cookies, is passed back there before anything else runs.

@@ -167,12 +167,6 @@ export const importer = new Importer(api, importMedia, browserTransfers, catalog
 export const recogniser = new Recogniser(api, importMedia, importQueue);
 export const queueKeeper = new QueueKeeper(importQueue, browserQueue);
 
-// During the closed beta the app opens for testers and supporters, and anyone else is asked for the
-// code from their mail. The account itself can be made freely, so this is a gate on the page, and the
-// real limit is the storage quota.
-export const admitted = (): boolean => session.user?.supporter === true;
-
-export const BETA_FORM = 'https://rpmrpmrpm.com/beta';
 export const WEBSITE = 'https://rpmrpmrpm.com';
 export const HELP = 'https://rpmrpmrpm.com/support';
 export const CREDITS = 'https://rpmrpmrpm.com/credits';

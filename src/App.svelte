@@ -1,27 +1,18 @@
 <script lang="ts">
-  import { keptCode } from './api/beta-code';
-  import { admitted, session } from './app';
+  import { session } from './app';
   import { text } from './strings/loc';
-  import EnterCode from './views/account/EnterCode.svelte';
   import SignIn from './views/account/SignIn.svelte';
   import SignUp from './views/account/SignUp.svelte';
   import Shell from './views/shell/Shell.svelte';
 
   let current = $state(session.state);
-  let isIn = $state(admitted());
-  session.onChange(() => {
-    current = session.state;
-    isIn = admitted();
-  });
+  session.onChange(() => (current = session.state));
 
-  // Someone who came by the mail's link is new here.
-  let signingUp = $state(keptCode() !== '');
+  let signingUp = $state(false);
 </script>
 
-{#if current === 'signed-in' && isIn}
+{#if current === 'signed-in'}
   <Shell />
-{:else if current === 'signed-in'}
-  <EnterCode />
 {:else if current === 'unreachable'}
   <main>
     <p>{text('Rpm_Net_Offline')}</p>

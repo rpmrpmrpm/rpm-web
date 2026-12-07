@@ -1,38 +1,32 @@
 <script lang="ts">
   // The download of the desktop app. The button is named for this computer, and goes straight to the
   // file where the browser can tell which one that is.
-  import { session } from '../../app';
-  import { desktopPlatform, downloadFor, type DownloadTarget } from '../../desktop/desktop-app';
+  import { desktopPlatform, downloadAddress, downloadFor, type DownloadTarget } from '../../desktop/desktop-app';
   import { text } from '../../strings/loc';
 
   // plain: a text link, for a line of small text, rather than a pill button.
-  let { onTrouble = () => {}, plain = false }: { onTrouble?: (note: string) => void; plain?: boolean } = $props();
+  let { plain = false }: { plain?: boolean } = $props();
 
   const platform = desktopPlatform(navigator);
   const name = platform === 'windows' ? text('Web_DesktopWindows') : text('Web_DesktopMac');
 
   let choosing = $state(false);
-  let busy = $state(false);
 
-  async function download(target: DownloadTarget) {
+  function download(target: DownloadTarget) {
     choosing = false;
-    busy = true;
-    const address = await session.desktopDownload(target);
-    busy = false;
-    if (address) location.assign(address);
-    else onTrouble(text('Web_DesktopFailed'));
+    location.assign(downloadAddress(target));
   }
 
   async function pressed() {
     const target = platform && (await downloadFor(platform, navigator));
-    if (target) await download(target);
+    if (target) download(target);
     else choosing = !choosing;
   }
 </script>
 
 {#if platform}
   <div class="download">
-    <button class={plain ? 'plain' : 'deck-pill'} disabled={busy} onclick={pressed}>{text('Web_DesktopDownload', name)}</button>
+    <button class={plain ? 'plain' : 'deck-pill'} onclick={pressed}>{text('Web_DesktopDownload', name)}</button>
     {#if choosing}
       <div class="menu">
         <button onclick={() => download('mac-arm64')}>{text('Web_DesktopAppleSilicon')}</button>

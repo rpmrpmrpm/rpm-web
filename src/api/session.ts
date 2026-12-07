@@ -242,22 +242,6 @@ export class Session implements TokenSource {
     return this.signUpStep('auth/resend-code', { email: email.trim() });
   }
 
-  // Takes the code from a beta mail. The account is read again, because that is what says it is in.
-  async redeemCode(code: string): Promise<Outcome> {
-    try {
-      const token = await this.accessToken();
-      const response = await this.post('auth/beta-code', { code: code.trim() }, { Authorization: `Bearer ${token}` });
-      if (response.status === 400) return 'Web_CodeRefused';
-      if (response.status === 429) return 'SignUp_TooMany';
-      if (!response.ok) return 'Web_CodeFailed';
-      await this.loadUser();
-      this.set('signed-in');
-      return null;
-    } catch {
-      return 'Web_CodeFailed';
-    }
-  }
-
   // Sends the browser to pay for supporting rpm: a Stripe checkout, or the Stripe portal for an account
   // that already pays. False when no address could be had; the page then stays where it is.
   async becomeSupporter(): Promise<boolean> {
@@ -292,18 +276,6 @@ export class Session implements TokenSource {
       return typeof url === 'string' && url.startsWith('https://') ? url : 'failed';
     } catch {
       return 'failed';
-    }
-  }
-
-  // A short-lived address for a desktop installer, or null when there is none to give.
-  async desktopDownload(platform: string): Promise<string | null> {
-    try {
-      const token = await this.accessToken();
-      const response = await this.post('auth/desktop-download', { platform }, { Authorization: `Bearer ${token}` });
-      if (!response.ok) return null;
-      return (await response.json()).url ?? null;
-    } catch {
-      return null;
     }
   }
 

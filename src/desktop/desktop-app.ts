@@ -6,6 +6,17 @@
 export type DesktopPlatform = 'mac' | 'windows';
 export type DownloadTarget = 'mac-arm64' | 'mac-x64' | 'mac-x64-macos12' | 'windows';
 
+// The installers of the latest release. These are the same public files the website links, so every
+// account can download them.
+const INSTALLERS: Record<DownloadTarget, string> = {
+  'mac-arm64': 'rpm-arm64.dmg',
+  'mac-x64': 'rpm-x64.dmg',
+  'mac-x64-macos12': 'rpm-x64-macos12.dmg',
+  windows: 'rpm-setup.exe',
+};
+
+export const downloadAddress = (target: DownloadTarget): string => `https://updates.rpmrpmrpm.com/latest/${INSTALLERS[target]}`;
+
 // A bare link starts the app, or brings it to the front, and asks for nothing else.
 export const OPEN_ADDRESS = 'rpm://open';
 
