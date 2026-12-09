@@ -47,11 +47,11 @@ describe('which download', () => {
     expect(await downloadFor('mac', refusing)).toBeNull();
   });
 
-  it('is the public installer of the latest release, the same file the website links', () => {
-    expect(downloadAddress('mac-arm64')).toBe('https://updates.rpmrpmrpm.com/latest/rpm-arm64.dmg');
-    expect(downloadAddress('mac-x64')).toBe('https://updates.rpmrpmrpm.com/latest/rpm-x64.dmg');
-    expect(downloadAddress('mac-x64-macos12')).toBe('https://updates.rpmrpmrpm.com/latest/rpm-x64-macos12.dmg');
-    expect(downloadAddress('windows')).toBe('https://updates.rpmrpmrpm.com/latest/rpm-setup.exe');
+  it('is the website link that counts the download, the same link as the website buttons', () => {
+    expect(downloadAddress('mac-arm64')).toBe('https://rpmrpmrpm.com/get/rpm-arm64.dmg');
+    expect(downloadAddress('mac-x64')).toBe('https://rpmrpmrpm.com/get/rpm-x64.dmg');
+    expect(downloadAddress('mac-x64-macos12')).toBe('https://rpmrpmrpm.com/get/rpm-x64-macos12.dmg');
+    expect(downloadAddress('windows')).toBe('https://rpmrpmrpm.com/get/rpm-setup.exe');
   });
 });
 

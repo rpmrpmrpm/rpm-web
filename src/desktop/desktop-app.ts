@@ -7,7 +7,9 @@ export type DesktopPlatform = 'mac' | 'windows';
 export type DownloadTarget = 'mac-arm64' | 'mac-x64' | 'mac-x64-macos12' | 'windows';
 
 // The installers of the latest release. These are the same public files the website links, so every
-// account can download them.
+// account can download them. The address is the website's /get/ link, not the file on the update host:
+// the website counts the download, then sends the browser on to the file. A file name the website
+// does not list there is a 404, so these names must match its list.
 const INSTALLERS: Record<DownloadTarget, string> = {
   'mac-arm64': 'rpm-arm64.dmg',
   'mac-x64': 'rpm-x64.dmg',
@@ -15,7 +17,7 @@ const INSTALLERS: Record<DownloadTarget, string> = {
   windows: 'rpm-setup.exe',
 };
 
-export const downloadAddress = (target: DownloadTarget): string => `https://updates.rpmrpmrpm.com/latest/${INSTALLERS[target]}`;
+export const downloadAddress = (target: DownloadTarget): string => `https://rpmrpmrpm.com/get/${INSTALLERS[target]}`;
 
 // A bare link starts the app, or brings it to the front, and asks for nothing else.
 export const OPEN_ADDRESS = 'rpm://open';
