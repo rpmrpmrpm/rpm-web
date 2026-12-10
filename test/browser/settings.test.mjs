@@ -90,3 +90,72 @@ test('a supporter streams the original until they choose a lower rate, and the n
   assert.deepEqual(problems, []);
   await close();
 });
+
+// The linked storage routes of the cloud. Routes added after serve are asked first.
+async function linkedRoutes(page, list) {
+  const answer = (route, status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route(`${site}/api/cloud/linked**`, (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace('/api/', '');
+    if (path === 'cloud/linked') return list(route);
+    if (path === 'cloud/linked/dropbox/suggest') return answer(route, 200, { folders: [{ id: 'id:2', path: '/Rips', name: 'Rips' }] });
+    if (path === 'cloud/linked/dropbox/folders' && url.searchParams.get('parent') === 'id:3') return answer(route, 200, { folders: [{ id: 'id:4', path: '/Archive/Live', name: 'Live' }] });
+    if (path === 'cloud/linked/dropbox/folders')
+      return answer(route, 200, {
+        folders: [
+          { id: 'id:1', path: '/Music', name: 'Music' },
+          { id: 'id:3', path: '/Archive', name: 'Archive' },
+        ],
+      });
+    return answer(route, 404, {});
+  });
+}
+
+test('the cloud page lists linked storage, and the folders open over Settings', async () => {
+  const { page, problems, close } = await open();
+  const dropbox = { provider: 'dropbox', state: 'linked', accountName: 'Ann', folders: [{ id: 'id:1', path: '/Music' }], trackCount: 12, scanning: false };
+  await linkedRoutes(page, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sources: [dropbox] }) }));
+
+  await settings(page, 'Cloud');
+  await page.waitForSelector('text=Linked as Ann');
+  const rows = await page.$$eval('.accounts li', (items) => items.map((item) => item.textContent.replace(/\s+/g, ' ').trim()));
+  assert.equal(rows.length, 3);
+  assert.match(rows[0], /Dropbox.*Linked as Ann.*12 tracks.*Folders.*Unlink/);
+  assert.match(rows[1], /OneDrive.*Not linked.*Link/);
+  assert.match(rows[2], /Google Drive.*Coming later/);
+
+  await page.click('.accounts li >> nth=0 >> button:has-text("Folders")');
+  const picker = '[role=dialog][aria-label="Folders in Dropbox"]';
+  await page.waitForSelector(`${picker} label:has-text("/Rips")`);
+  await page.waitForSelector(`${picker} .tree label:has-text("Archive")`);
+  const ticks = () => page.$$eval(`${picker} label`, (labels) => labels.map((label) => `${label.textContent.trim()}:${label.querySelector('input').checked}`));
+  assert.deepEqual(await ticks(), ['/Music:true', '/Rips:false', 'Music:true', 'Archive:false']);
+
+  // Both boxes of a folder follow one tick.
+  await page.click(`${picker} .tree label:has-text("Music") input`);
+  assert.deepEqual(await ticks(), ['/Music:false', '/Rips:false', 'Music:false', 'Archive:false']);
+
+  // A folder opens one level, with its folders under it.
+  await page.click(`${picker} .tree li:has-text("Archive") button[aria-expanded=false]`);
+  await page.waitForSelector(`${picker} .tree label:has-text("Live")`);
+  assert.equal(await page.$eval(`${picker} .tree li:has-text("Archive") button`, (key) => key.getAttribute('aria-expanded')), 'true');
+
+  // Escape closes the picker and leaves Settings open.
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(picker, { state: 'detached' });
+  assert.ok(await page.$('[role=dialog][aria-label="Settings"]'));
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+test('a linked storage list that cannot be read is an error, not "not linked"', async () => {
+  const { page, problems, close } = await open();
+  await linkedRoutes(page, (route) => route.fulfill({ status: 403, contentType: 'application/json', body: '{}' }));
+
+  await settings(page, 'Cloud');
+  await page.waitForSelector('text=Linked storage could not be loaded.');
+  assert.equal(await page.$('text=Not linked'), null);
+  assert.ok(await page.$('.card button:has-text("Try again")'));
+  assert.deepEqual(problems, []);
+  await close();
+});

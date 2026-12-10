@@ -1,0 +1,228 @@
+// The linked storage card in Settings: the person's Dropbox and OneDrive accounts, and linking, signing in
+// again and unlinking them.
+//
+// A link has three steps. startStorage gives the provider's consent page, which opens in a tab of its own.
+// The person agrees there, and the provider sends that tab back to the web app with a code. That tab hands
+// the code to this card (see hand-back), which finishes the link with finishStorage.
+//
+// What arrives on its own schedule, and what keeps each pair safe:
+// - A read and an older read: each read takes a ticket (reads). Only the answer of the newest read is drawn.
+// - A return and this card: a return is taken only for a provider this card opened a consent for
+//   (waiting). A tab that is not waiting leaves the return to the tab that is, or to the returning tab.
+// - Two returns: they are finished one at a time, in the order they arrive (work).
+// - A return and the same return again: a code is used once, so a second finish of a state is answered
+//   "expired". A state that was linked, here or in another tab (told on the channel), is kept in linked, and
+//   a return with that state is not finished again and not reported.
+// - A finish and a read: the finish reads the list again when it ends. The tickets order the reads.
+// - The person and a finish: the buttons are off while something is sent (busy). A question (asking) or
+//   the folder picker (choosing) stays until the person answers it.
+
+import type { FinishOutcome } from '../api/session';
+import type { LinkedSourceEntry } from '../api/wire';
+import { providerName } from '../library/linked';
+import { cardFor, entryFor, linkFailure, PROVIDERS, sentence, type LinkedRow, type Sentence } from './card';
+import { answerReturns, tellLinked, type LinkReturn } from './hand-back';
+
+// How long the card waits before it reads the list again while a scan runs.
+const SCAN_READ_MS = 5000;
+
+// A browser tab this card opened.
+export interface Tab {
+  location: { href: string };
+  close(): void;
+}
+
+export interface LinkedServices {
+  signedIn(): boolean;
+  list(): Promise<LinkedSourceEntry[]>;
+  unlink(provider: string): Promise<void>;
+  start(provider: string): Promise<string | null>;
+  finish(provider: string, state: string, code: string, replace: boolean): Promise<FinishOutcome>;
+  // A new empty tab, or null when the browser blocks it. It is opened before anything is awaited, while
+  // the click is still being handled, because a browser blocks a tab opened later.
+  openTab(): Tab | null;
+  // Sends this tab to an address.
+  go(url: string): void;
+}
+
+export type LinkedView = { kind: 'loading' } | { kind: 'signed-out' } | { kind: 'failed' } | { kind: 'ready'; sources: LinkedSourceEntry[] };
+
+// A question the card asks before it acts.
+export type LinkedAsking = { kind: 'replace'; provider: string; account: string } | { kind: 'unlink'; entry: LinkedSourceEntry };
+
+export class LinkedStorage {
+  view = $state.raw<LinkedView>({ kind: 'loading' });
+  // A line under the row of a provider after something that did not work, or null.
+  note = $state.raw<{ provider: string; said: Sentence } | null>(null);
+  asking = $state.raw<LinkedAsking | null>(null);
+  // The account whose folders are being chosen, or null.
+  choosing = $state.raw<LinkedSourceEntry | null>(null);
+  private working = $state(0);
+
+  // The providers a consent tab was opened for, and whether that link replaces the account linked now.
+  private readonly waiting = new Map<string, boolean>();
+  private readonly linked = new Set<string>();
+  private reads = 0;
+  private work: Promise<void> = Promise.resolve();
+  private scanRead: ReturnType<typeof setTimeout> | undefined;
+  private readonly stopListening: () => void;
+
+  constructor(
+    private readonly services: LinkedServices,
+    private readonly channel: BroadcastChannel,
+  ) {
+    this.stopListening = answerReturns(channel, {
+      take: (ret) => this.take(ret) !== null,
+      finished: (state) => {
+        this.linked.add(state);
+        void this.load();
+      },
+    });
+  }
+
+  get busy(): boolean {
+    return this.working > 0;
+  }
+
+  // A row for each provider, once the list is read. None while it loads or when it could not be read.
+  get rows(): LinkedRow[] {
+    const view = this.view;
+    return view.kind === 'ready' ? PROVIDERS.map((provider) => cardFor(entryFor(view.sources, provider), provider)) : [];
+  }
+
+  async load(): Promise<void> {
+    const ticket = ++this.reads;
+    clearTimeout(this.scanRead);
+    if (!this.services.signedIn()) {
+      this.view = { kind: 'signed-out' };
+      return;
+    }
+    let read: LinkedView;
+    try {
+      read = { kind: 'ready', sources: await this.services.list() };
+    } catch {
+      read = { kind: 'failed' };
+    }
+    if (ticket !== this.reads) return;
+    this.view = read;
+    // The count and "(scanning)" change while a scan runs, so the card reads them again until it ends.
+    if (read.kind === 'ready' && read.sources.some((source) => source.scanning)) this.scanRead = setTimeout(() => void this.load(), SCAN_READ_MS);
+  }
+
+  // Opens the consent page of provider: Link, and Sign in for an account that needs it. A link that
+  // replaces another account is only started from the question that asks about it.
+  link(provider: string): Promise<void> {
+    return this.consent(provider, false);
+  }
+
+  private async consent(provider: string, replace: boolean): Promise<void> {
+    const tab = this.services.openTab();
+    this.note = null;
+    this.working++;
+    try {
+      const address = await this.services.start(provider);
+      if (!address) {
+        tab?.close();
+        this.tell(provider, linkFailure('failed', provider));
+        return;
+      }
+      this.waiting.set(provider, replace);
+      if (tab) tab.location.href = address;
+      else this.services.go(address);
+    } finally {
+      this.working--;
+    }
+  }
+
+  // A return from a consent tab. Taken only when this card opened a consent for its provider. Returns the
+  // work that finishes it, or null when it is not taken.
+  take(ret: LinkReturn): Promise<void> | null {
+    if (!this.waiting.has(ret.provider)) return null;
+    return (this.work = this.work.then(() => this.receive(ret)));
+  }
+
+  // Finishes a return: one this card took, or one this tab kept when it opened.
+  async receive(ret: LinkReturn): Promise<void> {
+    // A kept return was started in a tab that is gone, so whether the person agreed to replace an account
+    // is not known here. It is finished as not agreed: another account is then asked about again.
+    const replace = this.waiting.get(ret.provider) === true;
+    this.waiting.delete(ret.provider);
+
+    if ('error' in ret) {
+      this.tell(ret.provider, linkFailure('refused', ret.provider));
+      return;
+    }
+    if (this.linked.has(ret.state)) return;
+
+    this.working++;
+    let outcome: FinishOutcome;
+    try {
+      outcome = await this.services.finish(ret.provider, ret.state, ret.code, replace);
+    } finally {
+      this.working--;
+    }
+
+    if (outcome.kind === 'linked') {
+      this.linked.add(ret.state);
+      tellLinked(this.channel, ret.state);
+    } else if (outcome.kind === 'expired' && this.linked.has(ret.state)) {
+      // Another tab finished the same return first.
+      return;
+    } else if (outcome.kind === 'other-account' && !replace) {
+      this.asking = { kind: 'replace', provider: ret.provider, account: outcome.linkedAccount };
+      return;
+    }
+
+    // other-account after the person agreed to replace is a link that did not finish.
+    this.tell(ret.provider, linkFailure(outcome.kind === 'other-account' ? 'failed' : outcome.kind, ret.provider));
+    await this.load();
+
+    // A new account reads nothing until its folders are chosen, so the picker opens.
+    const view = this.view;
+    const entry = view.kind === 'ready' ? entryFor(view.sources, ret.provider) : null;
+    if (outcome.kind === 'linked' && entry && entry.folders.length === 0) this.choosing = entry;
+  }
+
+  private tell(provider: string, said: Sentence | null) {
+    this.note = said ? { provider, said } : null;
+  }
+
+  askUnlink(entry: LinkedSourceEntry) {
+    this.asking = { kind: 'unlink', entry };
+  }
+
+  // The person's answer to the question. Replace opens a consent again, so it is called while the click is
+  // handled.
+  async answer(yes: boolean): Promise<void> {
+    const asked = this.asking;
+    this.asking = null;
+    if (!asked || !yes) return;
+    if (asked.kind === 'replace') return this.consent(asked.provider, true);
+
+    this.note = null;
+    this.working++;
+    try {
+      await this.services.unlink(asked.entry.provider);
+    } catch {
+      this.tell(asked.entry.provider, sentence('Linked_UnlinkFailed', providerName(asked.entry.provider)));
+    } finally {
+      this.working--;
+    }
+    await this.load();
+  }
+
+  chooseFolders(entry: LinkedSourceEntry) {
+    this.choosing = entry;
+  }
+
+  // The folder picker closed. Saved folders start a scan, so the list is read again.
+  foldersClosed(saved: boolean) {
+    this.choosing = null;
+    if (saved) void this.load();
+  }
+
+  close() {
+    this.stopListening();
+    clearTimeout(this.scanRead);
+  }
+}

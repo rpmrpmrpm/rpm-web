@@ -1,0 +1,119 @@
+// The words and buttons of the linked storage card in Settings, as data, so they are read and tested
+// without the page. They are the same as the desktop's card.
+
+import type { FinishOutcome } from '../api/session';
+import type { LinkedSourceEntry } from '../api/wire';
+import { providerName } from '../library/linked';
+import { text } from '../strings/loc';
+
+// A sentence from the string table: its key, and what fills its placeholders. An argument can itself be a
+// sentence, which is put in as its own text.
+export interface Sentence {
+  key: string;
+  args: (string | number | Sentence)[];
+}
+
+export const sentence = (key: string, ...args: Sentence['args']): Sentence => ({ key, args });
+
+// The sentence in the app's language.
+export const say = (said: Sentence): string => text(said.key, ...said.args.map((arg) => (typeof arg === 'object' ? say(arg) : arg)));
+
+// The mark beside a provider's name. warning: linked, and the person needs to do something (sign in
+// again), or a folder could not be read.
+export type LinkedMark = 'off' | 'linked' | 'warning';
+
+// What the card shows for one provider. canRetry: the account could not be asked about, so the card offers
+// to try again and never to link.
+export interface LinkedRow {
+  provider: string;
+  name: string;
+  status: Sentence;
+  count: Sentence | null;
+  warning: Sentence | null;
+  mark: LinkedMark;
+  canLink: boolean;
+  canSignIn: boolean;
+  canChooseFolders: boolean;
+  canUnlink: boolean;
+  canRetry: boolean;
+}
+
+// The rows of the card, in order. Google Drive is listed as coming later.
+export const PROVIDERS = ['dropbox', 'onedrive', 'googledrive'] as const;
+
+export const canBeLinked = (provider: string): boolean => provider === 'dropbox' || provider === 'onedrive';
+
+// The entry the row for a provider shows. After a replace, the account being removed can be listed beside
+// the new one, and the new one is shown.
+export function entryFor(sources: readonly LinkedSourceEntry[], provider: string): LinkedSourceEntry | null {
+  const own = sources.filter((source) => source.provider === provider);
+  return own.find((source) => source.state !== 'removing') ?? own[0] ?? null;
+}
+
+const nothing = { canLink: false, canSignIn: false, canChooseFolders: false, canUnlink: false, canRetry: false };
+
+export function cardFor(entry: LinkedSourceEntry | null, provider: string): LinkedRow {
+  const name = providerName(provider);
+  const row = { provider, name, count: null, warning: null, mark: 'off' as LinkedMark };
+
+  if (!canBeLinked(provider)) return { ...row, ...nothing, status: sentence('Linked_ComingLater') };
+
+  switch (entry?.state) {
+    // rpm could not ask the accounts service. The tracks are still in the library.
+    case 'unavailable':
+      return { ...row, ...nothing, status: sentence('Linked_LoadFailed'), canRetry: true };
+
+    case 'linked':
+    case 'needs-signin': {
+      const signIn = entry.state === 'needs-signin';
+      const count = trackCount(entry.trackCount);
+      const warning = signIn
+        ? sentence('Linked_SignInAgain', name)
+        : entry.lastScanResult === 'folder-gone' || entry.lastScanResult === 'folder-empty'
+          ? sentence('Linked_FolderUnreadable')
+          : null;
+      return {
+        ...row,
+        ...nothing,
+        status: sentence('Linked_LinkedAs', entry.accountName ?? ''),
+        count: entry.scanning ? sentence('Linked_Scanning', count) : count,
+        warning,
+        mark: warning ? 'warning' : 'linked',
+        canSignIn: signIn,
+        // The folders are read with the account's sign-in, so they wait until it works again.
+        canChooseFolders: !signIn,
+        canUnlink: true,
+      };
+    }
+
+    // Not linked, or only an old account whose tracks are being removed.
+    default:
+      return { ...row, ...nothing, status: sentence('Linked_NotLinked'), canLink: true };
+  }
+}
+
+// "12 tracks", or "1 track".
+export const trackCount = (count: number): Sentence => (count === 1 ? sentence('Linked_TrackCountOne') : sentence('Linked_TrackCount', count));
+
+// What Unlink asks first.
+export function unlinkPrompt(entry: LinkedSourceEntry): { title: Sentence; body: Sentence } {
+  const name = providerName(entry.provider);
+  return { title: sentence('Linked_UnlinkTitle', name), body: sentence('Linked_UnlinkBody', entry.trackCount, name) };
+}
+
+// How a link ended: as the accounts service answered, or refused when the person said no at the provider.
+export type LinkEnd = FinishOutcome['kind'] | 'refused';
+
+// The line the card shows after a link that did not finish, or null for nothing to say. other-account is
+// asked about, not reported.
+export function linkFailure(end: LinkEnd, provider: string): Sentence | null {
+  switch (end) {
+    case 'linked':
+    case 'other-account':
+      return null;
+    case 'expired':
+      return sentence('Linked_LinkExpired');
+    default:
+      return sentence('Linked_LinkFailed', providerName(provider));
+  }
+}

@@ -95,4 +95,8 @@ export const icons = {
   code: '\uf121',
   bullhorn: '\uf0a1',
   reply: '\uf3e5',
+  link: '\uf0c1',
+  unlink: '\uf127',
+  signIn: '\uf2f6',
+  dot: '\uf111',
 } as const;

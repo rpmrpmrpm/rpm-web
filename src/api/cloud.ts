@@ -3,7 +3,21 @@
 import type { Api } from './http';
 import type { ListPlaysEntry } from '../library/list-plays';
 import type { CloudListen, PlaysEntry, PlaysRow } from '../library/plays';
-import { readPage, readQuota, readStream, type CloudPage, type CloudQuota, type CloudStream, type CloudTrack } from './wire';
+import {
+  readDriveFolders,
+  readFolderCount,
+  readLinked,
+  readPage,
+  readQuota,
+  readStream,
+  type CloudPage,
+  type CloudQuota,
+  type CloudStream,
+  type CloudTrack,
+  type DriveFolder,
+  type LinkedFolder,
+  type LinkedSourceEntry,
+} from './wire';
 
 const PAGE_SIZE = 2000;
 
@@ -84,6 +98,39 @@ export class CloudClient {
   async putLinkedEdits(rpmId: string, edits: LinkedEdits): Promise<number> {
     const answer = await this.api.json(`cloud/linked/edits/${encodeURIComponent(rpmId)}`, (raw) => raw as { updatedAt?: number }, { method: 'PUT', body: edits });
     return typeof answer.updatedAt === 'number' ? answer.updatedAt : 0;
+  }
+
+  // The person's linked storage accounts and what rpm holds from each. Throws when the list cannot be read:
+  // the card then says so, and never says "not linked".
+  linked(): Promise<LinkedSourceEntry[]> {
+    return this.api.json('cloud/linked', readLinked);
+  }
+
+  // The folders in a folder of linked storage. parentId null is the root of the drive.
+  linkedFolders(provider: string, parentId: string | null): Promise<DriveFolder[]> {
+    const parent = parentId === null ? '' : `?parent=${encodeURIComponent(parentId)}`;
+    return this.api.json(`cloud/linked/${encodeURIComponent(provider)}/folders${parent}`, readDriveFolders);
+  }
+
+  // Folders that hold music, for the folder picker to offer first. OneDrive can take ten seconds.
+  suggestFolders(provider: string): Promise<DriveFolder[]> {
+    return this.api.json(`cloud/linked/${encodeURIComponent(provider)}/suggest`, readDriveFolders);
+  }
+
+  // Replaces the folders rpm reads and starts a scan. The scan removes the tracks of a folder that is no
+  // longer in the list.
+  async setFolders(provider: string, folders: LinkedFolder[]): Promise<void> {
+    await this.api.call(`cloud/linked/${encodeURIComponent(provider)}/folders`, { method: 'PUT', body: { folders } });
+  }
+
+  // How many of the account's tracks are under a path.
+  folderCount(provider: string, path: string): Promise<number> {
+    return this.api.json(`cloud/linked/${encodeURIComponent(provider)}/folders/count?path=${encodeURIComponent(path)}`, readFolderCount);
+  }
+
+  // Unlinks the account. Its tracks leave the library. The files stay at the provider.
+  async unlink(provider: string): Promise<void> {
+    await this.api.call(`cloud/linked/${encodeURIComponent(provider)}`, { method: 'DELETE' });
   }
 
   async remove(rpmId: string): Promise<void> {

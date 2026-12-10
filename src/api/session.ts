@@ -15,6 +15,10 @@ export interface User {
 
 // unreachable means the service gave no answer. It is not the same as signed out: the session may be
 // fine, and showing the sign-in form would be wrong.
+// How a link of Dropbox or OneDrive ended. other-account: another account of the provider is linked, and
+// the person is asked before it is replaced. expired: the consent took too long, or its code was used.
+export type FinishOutcome = { kind: 'linked' } | { kind: 'other-account'; linkedAccount: string } | { kind: 'expired' } | { kind: 'failed' };
+
 export interface DiscogsStatus {
   connected: boolean;
   configured: boolean;
@@ -326,6 +330,37 @@ export class Session implements TokenSource {
       return response.ok;
     } catch {
       return false;
+    }
+  }
+
+  // The consent page of Dropbox or OneDrive, for linking it as storage. The browser comes back to this app
+  // with ?link= (see linked/hand-back). Null when the link could not be started.
+  async startStorage(provider: string): Promise<string | null> {
+    try {
+      const token = await this.accessToken();
+      const response = await this.post(`connections/${encodeURIComponent(provider)}/start`, { nativeScheme: 'webapp' }, { Authorization: `Bearer ${token}` });
+      return response.ok ? (((await response.json()) as { authorizeUrl?: string }).authorizeUrl ?? null) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Makes the link with the code the consent page gave. replace: the person agreed to replace the account
+  // of this provider that is linked now. Without it, another account answers other-account, so the person
+  // can be asked.
+  async finishStorage(provider: string, state: string, code: string, replace: boolean): Promise<FinishOutcome> {
+    try {
+      const token = await this.accessToken();
+      const response = await this.post(`connections/${encodeURIComponent(provider)}/finish`, { state, code, replace }, { Authorization: `Bearer ${token}` });
+      if (response.ok) return { kind: 'linked' };
+      if (response.status === 410) return { kind: 'expired' };
+      if (response.status === 409) {
+        const said = (await response.json().catch(() => null)) as { reason?: unknown; linkedAccount?: unknown } | null;
+        if (said?.reason === 'other-account' && typeof said.linkedAccount === 'string') return { kind: 'other-account', linkedAccount: said.linkedAccount };
+      }
+      return { kind: 'failed' };
+    } catch {
+      return { kind: 'failed' };
     }
   }
 

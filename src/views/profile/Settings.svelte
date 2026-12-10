@@ -2,7 +2,7 @@
   // Settings, as the desktop's window has them: a rail beside a page. Only the pages the web app has are on
   // the rail. On a phone the same pages stand under the Account tab.
   import { byteSize } from '../../library/bytes';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
 
   import type { Person } from '../../api/community';
   import { avatarBytes, type NameOutcome, type Profile } from '../../api/profile';
@@ -14,9 +14,11 @@
   import { icons } from '../../design/icons';
   import { crashConsent, setCrashConsent } from '../../report/report';
   import { displayName } from '../../social/names';
+  import { settingsAsked } from '../../state.svelte';
   import { currentLanguage, LANGUAGES, setLanguage, text } from '../../strings/loc';
   import Equalizer from '../deck/Equalizer.svelte';
   import BecomeSupporter from './BecomeSupporter.svelte';
+  import LinkedCard from './LinkedCard.svelte';
   import SupporterBadge from './SupporterBadge.svelte';
 
   type Page = 'profile' | 'display' | 'sound' | 'cloud' | 'catalog';
@@ -29,7 +31,9 @@
     ['catalog', icons.book, 'Settings_Catalog'],
   ];
 
-  let page = $state<Page>('profile');
+  // Settings starts at a page asked for from outside it, and clears the ask once open.
+  let page = $state<Page>(settingsAsked.page ?? 'profile');
+  onMount(() => (settingsAsked.page = null));
   let quota = $state<CloudQuota | null>(null);
   let quotaFailed = $state(false);
 
@@ -402,6 +406,7 @@
           <div class="row"><BecomeSupporter kind="glass-button" /></div>
         {/if}
       </section>
+      <LinkedCard />
     {:else}
       <div class="head"><h3>{text('Settings_Catalog')}</h3></div>
       <section class="card">

@@ -150,3 +150,79 @@ export const isExplicit = (track: CloudTrack): boolean => track.tags?.advisory =
 export const isLinked = (track: CloudTrack): boolean => track.source === 'linked';
 
 export const durationSeconds = (track: CloudTrack): number => Math.max(0, track.tags?.durationSeconds ?? 0);
+
+// A folder rpm reads in linked storage. The path starts with "/".
+export interface LinkedFolder {
+  id: string;
+  path: string;
+}
+
+// A folder in linked storage, for the folder picker.
+export interface DriveFolder {
+  id: string;
+  path: string;
+  name: string;
+}
+
+// One linked storage account (Dropbox or OneDrive) and what rpm holds from it, as GET cloud/linked
+// answers. state is linked, needs-signin, removing, or unavailable (rpm's accounts service could not be
+// asked). lastScanResult is a reason code such as folder-gone, or null before the first scan.
+export interface LinkedSourceEntry {
+  provider: string;
+  state: string;
+  accountName: string | null;
+  canWrite: boolean;
+  folders: LinkedFolder[];
+  trackCount: number;
+  missingCount: number;
+  scanning: boolean;
+  lastScanAt: number;
+  lastScanResult: string | null;
+}
+
+const readLinkedFolder = (raw: unknown): LinkedFolder => {
+  const folder = record(raw, 'A linked folder');
+  return { id: text(folder.id) ?? '', path: text(folder.path) ?? '' };
+};
+
+const readDriveFolder = (raw: unknown): DriveFolder => {
+  const folder = record(raw, 'A folder');
+  return { id: text(folder.id) ?? '', path: text(folder.path) ?? '', name: text(folder.name) ?? '' };
+};
+
+// The linked storage accounts. An answer without the list says nothing about what is linked, so it is an
+// error and never an empty list.
+export function readLinked(raw: unknown): LinkedSourceEntry[] {
+  const answer = record(raw, 'The linked storage list');
+  if (!Array.isArray(answer.sources)) throw new ApiError(200, 'The linked storage list has no sources.');
+  return answer.sources.map((item) => {
+    const source = record(item, 'A linked storage account');
+    return {
+      provider: text(source.provider) ?? '',
+      state: text(source.state) ?? '',
+      accountName: text(source.accountName),
+      canWrite: source.canWrite === true,
+      folders: Array.isArray(source.folders) ? source.folders.map(readLinkedFolder) : [],
+      trackCount: number(source.trackCount),
+      missingCount: number(source.missingCount),
+      scanning: source.scanning === true,
+      lastScanAt: number(source.lastScanAt),
+      lastScanResult: text(source.lastScanResult),
+    };
+  });
+}
+
+// The folders of a folder list answer. An answer without the list is an error, never "no folders".
+export function readDriveFolders(raw: unknown): DriveFolder[] {
+  const answer = record(raw, 'The folder list');
+  if (!Array.isArray(answer.folders)) throw new ApiError(200, 'The folder list has no folders.');
+  return answer.folders.map(readDriveFolder);
+}
+
+// How many of the account's tracks are under a folder. A count that is not in the answer is an error,
+// because a count not read is not zero.
+export function readFolderCount(raw: unknown): number {
+  const answer = record(raw, 'The folder count');
+  if (typeof answer.tracks !== 'number') throw new ApiError(200, 'The folder count has no number.');
+  return answer.tracks;
+}

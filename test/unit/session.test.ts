@@ -280,6 +280,44 @@ describe('Discogs', () => {
   });
 });
 
+describe('linked storage', () => {
+  it('asks to come back to the web app', async () => {
+    const { session, fetcher } = make((path) => (path === 'connections/dropbox/start' ? json(200, { authorizeUrl: 'https://www.dropbox.com/oauth2/authorize' }) : signedIn(path)));
+    await session.restore();
+
+    expect(await session.startStorage('dropbox')).toBe('https://www.dropbox.com/oauth2/authorize');
+
+    const [, init] = fetcher.mock.calls.find(([url]) => String(url).endsWith('dropbox/start'))!;
+    expect(JSON.parse(String(init?.body))).toEqual({ nativeScheme: 'webapp' });
+  });
+
+  it('has no consent page when the start fails', async () => {
+    const { session } = make((path) => (path === 'connections/onedrive/start' ? json(502) : signedIn(path)));
+    await session.restore();
+
+    expect(await session.startStorage('onedrive')).toBeNull();
+  });
+
+  it('finishStorage maps 409 and 410', async () => {
+    let answer = json(200, { provider: 'dropbox', displayName: 'Ann', canWrite: false });
+    const { session, fetcher } = make((path) => (path === 'connections/dropbox/finish' ? answer : signedIn(path)));
+    await session.restore();
+
+    expect(await session.finishStorage('dropbox', 's1', 'c1', true)).toEqual({ kind: 'linked' });
+    const [, init] = fetcher.mock.calls.find(([url]) => String(url).endsWith('dropbox/finish'))!;
+    expect(JSON.parse(String(init?.body))).toEqual({ state: 's1', code: 'c1', replace: true });
+
+    answer = json(409, { reason: 'other-account', linkedAccount: 'Bob' });
+    expect(await session.finishStorage('dropbox', 's1', 'c1', false)).toEqual({ kind: 'other-account', linkedAccount: 'Bob' });
+    answer = json(410, { reason: 'expired' });
+    expect(await session.finishStorage('dropbox', 's1', 'c1', false)).toEqual({ kind: 'expired' });
+    answer = json(409, { reason: 'something-else' });
+    expect(await session.finishStorage('dropbox', 's1', 'c1', false)).toEqual({ kind: 'failed' });
+    answer = json(502);
+    expect(await session.finishStorage('dropbox', 's1', 'c1', false)).toEqual({ kind: 'failed' });
+  });
+});
+
 describe('paying for supporting rpm', () => {
   const paying = (checkout: Response, manage: Response = json(404)) => (path: string) => {
     if (path === 'supporter/checkout') return checkout;

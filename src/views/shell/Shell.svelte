@@ -3,7 +3,7 @@
   // one pane at a time, and the phone apps' tabs.
   import '../../state.svelte';
   import { importQueue, session } from '../../app';
-  import { art, library, now, onAir } from '../../state.svelte';
+  import { art, library, now, onAir, settingsAsked } from '../../state.svelte';
   import { text } from '../../strings/loc';
   import { icons } from '../../design/icons';
   import Deck from '../deck/Deck.svelte';
@@ -176,6 +176,13 @@
       else press('albums');
     }
   }
+
+  // Settings asked for from outside opens where Settings is on this layout: a window, or the Account tab.
+  $effect(() => {
+    if (!settingsAsked.page) return;
+    if (layout === 'narrow') tab = 'profile';
+    else settingsOpen = true;
+  });
 
   // A first run on an empty library starts at Import, which is what there is to do.
   let started = false;

@@ -3,8 +3,10 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import { api, catalogue, covers, favorites, importQueue, listPlays, playLog, presence, queueKeeper, session, socialAccountChanged, syncPlays } from './app';
 import './design/base.css';
+import { announce, ANSWER_WAIT_MS, keep, LINKED_CHANNEL, readReturn } from './linked/hand-back';
 import { endOpening } from './opening';
 import { captureCrashes, sendHeldCrashes } from './report/report';
+import { settingsAsked } from './state.svelte';
 import { chooseLanguage, loadStrings, pickedLanguage } from './strings/loc';
 
 captureCrashes();
@@ -21,6 +23,23 @@ if (new URLSearchParams(location.search).has('discogs')) {
   new BroadcastChannel('rpm-discogs').postMessage('changed');
   history.replaceState(null, '', '/');
   window.close();
+}
+
+// Dropbox and OneDrive send the browser back here with a code, to the tab the link opened. The tab that
+// started the link finishes it, and this tab closes. When no tab is waiting, this tab keeps the code, and
+// Settings finishes it once the session is open.
+const linkReturn = readReturn(location.search);
+let linkKept = false;
+if (linkReturn) {
+  history.replaceState(null, '', '/');
+  const channel = new BroadcastChannel(LINKED_CHANNEL);
+  const how = await announce(linkReturn, channel, ANSWER_WAIT_MS);
+  channel.close();
+  if (how === 'taken') window.close();
+  else {
+    keep(linkReturn);
+    linkKept = true;
+  }
 }
 
 await loadStrings(pickedLanguage() ?? chooseLanguage(navigator.languages));
@@ -70,6 +89,7 @@ if (import.meta.env.DEV && location.pathname === '/auth') {
 
 if (session.state === 'restoring') await session.restore();
 if (session.state === 'signed-in') void sendHeldCrashes(api);
+if (linkKept && session.state === 'signed-in') settingsAsked.page = 'cloud';
 
 // The interface fades in once it has something to show: the sign-in, or the records.
 const libraryShown = () => session.state !== 'signed-in' || (catalogue.state !== 'opening' && catalogue.state !== 'reading');

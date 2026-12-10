@@ -82,15 +82,24 @@
   });
 
   // At the root of the page, because a pane's blur makes it the frame that fixed positions are measured from.
+  let veil: HTMLElement | null = null;
   function atRoot(node: HTMLElement) {
     document.body.append(node);
+    veil = node;
     return { destroy: () => node.remove() };
+  }
+
+  // Escape closes only the window on top. A window opened from another one is appended later, so it is the
+  // last one in the page.
+  function onTop(): boolean {
+    const windows = document.querySelectorAll('body > [data-window]');
+    return windows[windows.length - 1] === veil;
   }
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && onClose()} />
+<svelte:window onkeydown={(event) => event.key === 'Escape' && onTop() && onClose()} />
 
-<div class="veil" use:atRoot role="presentation" onpointerdown={(event) => event.target === event.currentTarget && onClose()}>
+<div class="veil" data-window use:atRoot role="presentation" onpointerdown={(event) => event.target === event.currentTarget && onClose()}>
   <div class="window" style:--width="{width}px" style:--height="{height}px" role="dialog" aria-modal="true" aria-label={title}>
     <header style:background-image="url({vinyl})">
       {#if glyph}<i class="icon mark">{glyph}</i>{/if}
