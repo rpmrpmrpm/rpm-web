@@ -302,6 +302,7 @@
 "Library_ViewTable": "数据表",
 "Linked_AllFolders": "所有文件夹",
 "Linked_ComingLater": "即将推出",
+"Linked_FolderLimit": "最多可以选择 {0} 个文件夹。",
 "Linked_FolderUnreadable": "无法读取所选的一个文件夹。没有移除任何内容。",
 "Linked_Folders": "文件夹",
 "Linked_FoldersFailed": "无法加载文件夹。",

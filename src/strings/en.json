@@ -302,6 +302,7 @@
 "Library_ViewTable": "Data table",
 "Linked_AllFolders": "All folders",
 "Linked_ComingLater": "Coming later",
+"Linked_FolderLimit": "You can choose up to {0} folders.",
 "Linked_FolderUnreadable": "A chosen folder could not be read. Nothing was removed.",
 "Linked_Folders": "Folders",
 "Linked_FoldersFailed": "The folders could not be loaded.",

@@ -5,8 +5,7 @@
 
   import { cloud, session } from '../../app';
   import { icons } from '../../design/icons';
-  import { providerName } from '../../library/linked';
-  import { entryFor, say, unlinkPrompt } from '../../linked/card';
+  import { entryFor, replacePrompt, say, unlinkPrompt } from '../../linked/card';
   import { LINKED_CHANNEL, takeKept } from '../../linked/hand-back';
   import { LinkedStorage } from '../../linked/linking.svelte';
   import { text } from '../../strings/loc';
@@ -95,9 +94,9 @@
 </section>
 
 {#if card.asking?.kind === 'replace'}
-  {@const name = providerName(card.asking.provider)}
-  <Window title={text('Linked_ReplaceTitle', name)} glyph={icons.link} minWidth={420} maxWidth={520} minHeight={240} openHeight={280} onClose={() => card.answer(false)}>
-    <p class="said">{text('Linked_ReplaceBody', name)}</p>
+  {@const asked = replacePrompt(card.asking)}
+  <Window title={say(asked.title)} glyph={icons.link} minWidth={420} maxWidth={520} minHeight={240} openHeight={280} onClose={() => card.answer(false)}>
+    <p class="said">{say(asked.body)}</p>
     {#snippet footer()}
       <button class="glass-button" onclick={() => card.answer(false)}><i class="icon">{icons.close}</i>{text('Common_Cancel')}</button>
       <button class="glass-button danger" onclick={() => card.answer(true)}><i class="icon">{icons.link}</i>{text('Linked_Replace')}</button>

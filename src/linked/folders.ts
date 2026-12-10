@@ -6,6 +6,9 @@ import type { DriveFolder, LinkedFolder, LinkedSourceEntry } from '../api/wire';
 import { providerName } from '../library/linked';
 import { sentence, type Sentence } from './card';
 
+// The most folders the cloud reads in one account. It refuses a longer list.
+export const MAX_FOLDERS = 50;
+
 export class FolderChoice {
   private chosen: LinkedFolder[];
 
@@ -23,9 +26,12 @@ export class FolderChoice {
     return this.chosen.some((folder) => folder.id === id);
   }
 
-  set(folder: DriveFolder, ticked: boolean) {
+  // Ticks or unticks folder. false, with nothing changed, when it would be a folder past MAX_FOLDERS.
+  set(folder: DriveFolder, ticked: boolean): boolean {
+    if (ticked && !this.isTicked(folder.id) && this.chosen.length >= MAX_FOLDERS) return false;
     this.chosen = this.chosen.filter((chosen) => chosen.id !== folder.id);
     if (ticked) this.chosen.push({ id: folder.id, path: folder.path });
+    return true;
   }
 
   // The folders in before that are no longer ticked.

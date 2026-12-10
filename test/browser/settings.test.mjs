@@ -148,6 +148,24 @@ test('the cloud page lists linked storage, and the folders open over Settings', 
   await close();
 });
 
+test('the folder picker ticks no folder past the limit of the cloud', async () => {
+  const { page, problems, close } = await open();
+  const folders = Array.from({ length: 50 }, (_, i) => ({ id: `id:f${i}`, path: `/F${i}` }));
+  const dropbox = { provider: 'dropbox', state: 'linked', accountName: 'Ann', folders, trackCount: 12, scanning: false };
+  await linkedRoutes(page, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sources: [dropbox] }) }));
+
+  await settings(page, 'Cloud');
+  await page.click('.accounts li >> nth=0 >> button:has-text("Folders")');
+  const picker = '[role=dialog][aria-label="Folders in Dropbox"]';
+  await page.waitForSelector(`${picker} label:has-text("/Rips")`);
+
+  await page.click(`${picker} label:has-text("/Rips") input`);
+  await page.waitForSelector(`${picker} >> text=You can choose up to 50 folders.`);
+  assert.equal(await page.$eval(`${picker} label:has-text("/Rips") input`, (box) => box.checked), false);
+  assert.deepEqual(problems, []);
+  await close();
+});
+
 test('a linked storage list that cannot be read is an error, not "not linked"', async () => {
   const { page, problems, close } = await open();
   await linkedRoutes(page, (route) => route.fulfill({ status: 403, contentType: 'application/json', body: '{}' }));

@@ -302,6 +302,7 @@
 "Library_ViewTable": "Datentabelle",
 "Linked_AllFolders": "Alle Ordner",
 "Linked_ComingLater": "Folgt später",
+"Linked_FolderLimit": "Du kannst bis zu {0} Ordner auswählen.",
 "Linked_FolderUnreadable": "Ein ausgewählter Ordner konnte nicht gelesen werden. Es wurde nichts entfernt.",
 "Linked_Folders": "Ordner",
 "Linked_FoldersFailed": "Die Ordner konnten nicht geladen werden.",

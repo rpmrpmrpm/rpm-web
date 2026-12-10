@@ -309,6 +309,9 @@ describe('linked storage', () => {
 
     answer = json(409, { reason: 'other-account', linkedAccount: 'Bob' });
     expect(await session.finishStorage('dropbox', 's1', 'c1', false)).toEqual({ kind: 'other-account', linkedAccount: 'Bob' });
+    // An account the provider gave no name for is still another account.
+    answer = json(409, { reason: 'other-account', linkedAccount: null });
+    expect(await session.finishStorage('dropbox', 's1', 'c1', false)).toEqual({ kind: 'other-account', linkedAccount: null });
     answer = json(410, { reason: 'expired' });
     expect(await session.finishStorage('dropbox', 's1', 'c1', false)).toEqual({ kind: 'expired' });
     answer = json(409, { reason: 'something-else' });

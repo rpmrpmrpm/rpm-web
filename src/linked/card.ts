@@ -101,6 +101,13 @@ export function unlinkPrompt(entry: LinkedSourceEntry): { title: Sentence; body:
   return { title: sentence('Linked_UnlinkTitle', name), body: sentence('Linked_UnlinkBody', entry.trackCount, name) };
 }
 
+// What the card asks before a link replaces the account linked now. account is that account's name, or null
+// when the provider gave none, and then the question names the provider.
+export function replacePrompt(asking: { provider: string; account: string | null }): { title: Sentence; body: Sentence } {
+  const name = providerName(asking.provider);
+  return { title: sentence('Linked_ReplaceTitle', asking.account ?? name), body: sentence('Linked_ReplaceBody', name) };
+}
+
 // How a link ended: as the accounts service answered, or refused when the person said no at the provider.
 export type LinkEnd = FinishOutcome['kind'] | 'refused';
 

@@ -302,6 +302,7 @@
 "Library_ViewTable": "Tableau de données",
 "Linked_AllFolders": "Tous les dossiers",
 "Linked_ComingLater": "Bientôt disponible",
+"Linked_FolderLimit": "Vous pouvez choisir jusqu'à {0} dossiers.",
 "Linked_FolderUnreadable": "Un dossier choisi n'a pas pu être lu. Rien n'a été retiré.",
 "Linked_Folders": "Dossiers",
 "Linked_FoldersFailed": "Les dossiers n'ont pas pu être chargés.",

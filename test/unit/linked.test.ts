@@ -4,8 +4,8 @@ import type { Api } from '../../src/api/http';
 import { CloudClient } from '../../src/api/cloud';
 import type { FinishOutcome } from '../../src/api/session';
 import { readLinked, type DriveFolder, type LinkedSourceEntry } from '../../src/api/wire';
-import { cardFor, entryFor, linkFailure, PROVIDERS, unlinkPrompt, type Sentence } from '../../src/linked/card';
-import { FolderChoice, flatten, question, saveFolders, shortlist } from '../../src/linked/folders';
+import { cardFor, entryFor, linkFailure, PROVIDERS, replacePrompt, unlinkPrompt, type Sentence } from '../../src/linked/card';
+import { FolderChoice, flatten, MAX_FOLDERS, question, saveFolders, shortlist } from '../../src/linked/folders';
 import { announce, answerReturns, readReturn, type LinkReturn } from '../../src/linked/hand-back';
 import { LinkedStorage, type LinkedServices, type Tab } from '../../src/linked/linking.svelte';
 
@@ -150,6 +150,11 @@ describe('the card', () => {
     });
   });
 
+  it('asks to replace the linked account by its name, and by the provider when it has none', () => {
+    expect(replacePrompt({ provider: 'onedrive', account: 'Bob' })).toEqual({ title: say('Linked_ReplaceTitle', 'Bob'), body: say('Linked_ReplaceBody', 'OneDrive') });
+    expect(replacePrompt({ provider: 'onedrive', account: null }).title).toEqual(say('Linked_ReplaceTitle', 'OneDrive'));
+  });
+
   it('says why a link did not finish', () => {
     expect(linkFailure('linked', 'dropbox')).toBeNull();
     expect(linkFailure('other-account', 'dropbox')).toBeNull();
@@ -176,6 +181,23 @@ describe('the folders that are ticked', () => {
     expect(choice.isTicked('id:3')).toBe(true);
     expect(choice.isTicked('id:1')).toBe(false);
     expect(choice.removed([{ id: 'id:1', path: '/Music' }, { id: 'id:3', path: '/Jazz' }])).toEqual([{ id: 'id:1', path: '/Music' }]);
+  });
+
+  it('ticks no folder past the limit of the cloud', () => {
+    // The cloud refuses more than 50 folders.
+    expect(MAX_FOLDERS).toBe(50);
+    const choice = new FolderChoice(Array.from({ length: 50 }, (_, i) => ({ id: `id:${i}`, path: `/F${i}` })));
+    const more: DriveFolder = { id: 'id:new', path: '/New', name: 'New' };
+
+    expect(choice.set(more, true)).toBe(false);
+    expect(choice.isTicked(more.id)).toBe(false);
+    expect(choice.ticked).toHaveLength(50);
+
+    // A folder already ticked can be ticked again, and one can be unticked to make room.
+    expect(choice.set({ id: 'id:0', path: '/F0', name: 'F0' }, true)).toBe(true);
+    expect(choice.set({ id: 'id:1', path: '/F1', name: 'F1' }, false)).toBe(true);
+    expect(choice.set(more, true)).toBe(true);
+    expect(choice.ticked).toHaveLength(50);
   });
 
   it('lists the ticked folders first and each folder once', () => {
@@ -466,6 +488,22 @@ describe('linking from the card', () => {
     await card.take(back('s1'));
 
     expect(card.note).toEqual({ provider: 'dropbox', said: say('Linked_LinkExpired') });
+  });
+
+  it('takes back "expired" when another tab says it linked the same return', async () => {
+    const { card, elsewhere } = make({ lists: [[], [entry()]], finishes: [{ kind: 'expired' }] });
+    await card.load();
+    await card.link('dropbox');
+    await card.take(back('s1'));
+    expect(card.note).toEqual({ provider: 'dropbox', said: say('Linked_LinkExpired') });
+
+    elsewhere.postMessage({ kind: 'linked', state: 'other' });
+    await delivered();
+    expect(card.note).toEqual({ provider: 'dropbox', said: say('Linked_LinkExpired') });
+
+    elsewhere.postMessage({ kind: 'linked', state: 's1' });
+    await delivered();
+    expect(card.note).toBeNull();
   });
 
   it('asks before replacing another account, and links again with replace', async () => {

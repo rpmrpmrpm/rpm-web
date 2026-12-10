@@ -21,7 +21,7 @@
   import { icons } from '../../design/icons';
   import { providerName } from '../../library/linked';
   import { say, type Sentence } from '../../linked/card';
-  import { flatten, FolderChoice, saveFolders, shortlist } from '../../linked/folders';
+  import { flatten, FolderChoice, MAX_FOLDERS, saveFolders, shortlist } from '../../linked/folders';
   import { text } from '../../strings/loc';
   import Window from '../import/Window.svelte';
 
@@ -123,8 +123,13 @@
     for (const read of again) await read();
   }
 
-  function tick(folder: DriveFolder, on: boolean) {
-    choice.set(folder, on);
+  // box: the box that was clicked. A folder past MAX_FOLDERS is not ticked, and the box is unticked again
+  // here, because the value it reads from the choice did not change and so is not drawn again.
+  function tick(folder: DriveFolder, box: HTMLInputElement) {
+    if (!choice.set(folder, box.checked)) {
+      box.checked = false;
+      failure = { said: text('Linked_FolderLimit', MAX_FOLDERS), retry: false };
+    }
     changes++;
   }
 
@@ -158,7 +163,7 @@
         {#each listed as folder (folder.id)}
           <li>
             <label class="box"
-              ><input type="checkbox" checked={ticked(folder.id)} onchange={(event) => tick(folder, event.currentTarget.checked)} /><span>{folder.path}</span></label
+              ><input type="checkbox" checked={ticked(folder.id)} onchange={(event) => tick(folder, event.currentTarget)} /><span>{folder.path}</span></label
             >
           </li>
         {/each}
@@ -188,7 +193,7 @@
             onclick={() => toggle(row.folder)}><i class="icon chevron" class:open={row.open}>{icons.forward}</i></button
           >
           <label class="box"
-            ><input type="checkbox" checked={ticked(row.folder.id)} onchange={(event) => tick(row.folder, event.currentTarget.checked)} /><span>{row.folder.name}</span></label
+            ><input type="checkbox" checked={ticked(row.folder.id)} onchange={(event) => tick(row.folder, event.currentTarget)} /><span>{row.folder.name}</span></label
           >
         </li>
       {/each}

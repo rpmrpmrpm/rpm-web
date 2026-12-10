@@ -302,6 +302,7 @@
 "Library_ViewTable": "Tabla de datos",
 "Linked_AllFolders": "Todas las carpetas",
 "Linked_ComingLater": "Disponible más adelante",
+"Linked_FolderLimit": "Puedes elegir hasta {0} carpetas.",
 "Linked_FolderUnreadable": "No se pudo leer una carpeta elegida. No se ha quitado nada.",
 "Linked_Folders": "Carpetas",
 "Linked_FoldersFailed": "No se pudieron cargar las carpetas.",

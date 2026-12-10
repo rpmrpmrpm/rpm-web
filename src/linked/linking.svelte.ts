@@ -12,7 +12,8 @@
 // - Two returns: they are finished one at a time, in the order they arrive (work).
 // - A return and the same return again: a code is used once, so a second finish of a state is answered
 //   "expired". A state that was linked, here or in another tab (told on the channel), is kept in linked, and
-//   a return with that state is not finished again and not reported.
+//   a return with that state is not finished again and not reported. When the other tab's message comes
+//   after this tab's "expired" answer, the note is about that state (noteState) and the message clears it.
 // - A finish and a read: the finish reads the list again when it ends. The tickets order the reads.
 // - The person and a finish: the buttons are off while something is sent (busy). A question (asking) or
 //   the folder picker (choosing) stays until the person answers it.
@@ -48,7 +49,7 @@ export interface LinkedServices {
 export type LinkedView = { kind: 'loading' } | { kind: 'signed-out' } | { kind: 'failed' } | { kind: 'ready'; sources: LinkedSourceEntry[] };
 
 // A question the card asks before it acts.
-export type LinkedAsking = { kind: 'replace'; provider: string; account: string } | { kind: 'unlink'; entry: LinkedSourceEntry };
+export type LinkedAsking = { kind: 'replace'; provider: string; account: string | null } | { kind: 'unlink'; entry: LinkedSourceEntry };
 
 export class LinkedStorage {
   view = $state.raw<LinkedView>({ kind: 'loading' });
@@ -62,6 +63,8 @@ export class LinkedStorage {
   // The providers a consent tab was opened for, and whether that link replaces the account linked now.
   private readonly waiting = new Map<string, boolean>();
   private readonly linked = new Set<string>();
+  // The state of the return the note is about, or null for a note about something else.
+  private noteState: string | null = null;
   private reads = 0;
   private work: Promise<void> = Promise.resolve();
   private scanRead: ReturnType<typeof setTimeout> | undefined;
@@ -75,6 +78,7 @@ export class LinkedStorage {
       take: (ret) => this.take(ret) !== null,
       finished: (state) => {
         this.linked.add(state);
+        if (this.noteState === state) this.clearNote();
         void this.load();
       },
     });
@@ -117,13 +121,13 @@ export class LinkedStorage {
 
   private async consent(provider: string, replace: boolean): Promise<void> {
     const tab = this.services.openTab();
-    this.note = null;
+    this.clearNote();
     this.working++;
     try {
       const address = await this.services.start(provider);
       if (!address) {
         tab?.close();
-        this.tell(provider, linkFailure('failed', provider));
+        this.tell(provider, linkFailure('failed', provider), null);
         return;
       }
       this.waiting.set(provider, replace);
@@ -149,7 +153,7 @@ export class LinkedStorage {
     this.waiting.delete(ret.provider);
 
     if ('error' in ret) {
-      this.tell(ret.provider, linkFailure('refused', ret.provider));
+      this.tell(ret.provider, linkFailure('refused', ret.provider), null);
       return;
     }
     if (this.linked.has(ret.state)) return;
@@ -174,7 +178,7 @@ export class LinkedStorage {
     }
 
     // other-account after the person agreed to replace is a link that did not finish.
-    this.tell(ret.provider, linkFailure(outcome.kind === 'other-account' ? 'failed' : outcome.kind, ret.provider));
+    this.tell(ret.provider, linkFailure(outcome.kind === 'other-account' ? 'failed' : outcome.kind, ret.provider), ret.state);
     await this.load();
 
     // A new account reads nothing until its folders are chosen, so the picker opens.
@@ -183,8 +187,14 @@ export class LinkedStorage {
     if (outcome.kind === 'linked' && entry && entry.folders.length === 0) this.choosing = entry;
   }
 
-  private tell(provider: string, said: Sentence | null) {
+  // state: the return the note is about, or null.
+  private tell(provider: string, said: Sentence | null, state: string | null) {
     this.note = said ? { provider, said } : null;
+    this.noteState = said ? state : null;
+  }
+
+  private clearNote() {
+    this.tell('', null, null);
   }
 
   askUnlink(entry: LinkedSourceEntry) {
@@ -199,12 +209,12 @@ export class LinkedStorage {
     if (!asked || !yes) return;
     if (asked.kind === 'replace') return this.consent(asked.provider, true);
 
-    this.note = null;
+    this.clearNote();
     this.working++;
     try {
       await this.services.unlink(asked.entry.provider);
     } catch {
-      this.tell(asked.entry.provider, sentence('Linked_UnlinkFailed', providerName(asked.entry.provider)));
+      this.tell(asked.entry.provider, sentence('Linked_UnlinkFailed', providerName(asked.entry.provider)), null);
     } finally {
       this.working--;
     }

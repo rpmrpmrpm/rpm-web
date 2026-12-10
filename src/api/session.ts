@@ -13,11 +13,10 @@ export interface User {
   tester: boolean;
 }
 
-// unreachable means the service gave no answer. It is not the same as signed out: the session may be
-// fine, and showing the sign-in form would be wrong.
 // How a link of Dropbox or OneDrive ended. other-account: another account of the provider is linked, and
-// the person is asked before it is replaced. expired: the consent took too long, or its code was used.
-export type FinishOutcome = { kind: 'linked' } | { kind: 'other-account'; linkedAccount: string } | { kind: 'expired' } | { kind: 'failed' };
+// the person is asked before it is replaced. Its name is null when the provider gave none. expired: the
+// consent took too long, or its code was used.
+export type FinishOutcome = { kind: 'linked' } | { kind: 'other-account'; linkedAccount: string | null } | { kind: 'expired' } | { kind: 'failed' };
 
 export interface DiscogsStatus {
   connected: boolean;
@@ -25,6 +24,8 @@ export interface DiscogsStatus {
   username?: string | null;
 }
 
+// unreachable means the service gave no answer. It is not the same as signed out: the session may be
+// fine, and showing the sign-in form would be wrong.
 export type SessionState = 'restoring' | 'signed-in' | 'signed-out' | 'unreachable';
 
 // The strings.json key to show, or null when the step worked.
@@ -356,7 +357,7 @@ export class Session implements TokenSource {
       if (response.status === 410) return { kind: 'expired' };
       if (response.status === 409) {
         const said = (await response.json().catch(() => null)) as { reason?: unknown; linkedAccount?: unknown } | null;
-        if (said?.reason === 'other-account' && typeof said.linkedAccount === 'string') return { kind: 'other-account', linkedAccount: said.linkedAccount };
+        if (said?.reason === 'other-account') return { kind: 'other-account', linkedAccount: typeof said.linkedAccount === 'string' && said.linkedAccount ? said.linkedAccount : null };
       }
       return { kind: 'failed' };
     } catch {
