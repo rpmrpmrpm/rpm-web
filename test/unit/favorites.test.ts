@@ -9,6 +9,7 @@ import { AlbumRatings } from '../../src/library/ratings';
 const song = (rpmId: string, favorite = false, at = 0, title = rpmId): CloudTrack => ({
   rpmId, sha256: 's', relativePath: null, originalSize: 1, title, artist: 'Manu Chao', album: 'Clandestino', addedAt: 1, updatedAt: 1,
   tags: { albumArtist: 'Manu Chao', favorite, favoritedAt: at },
+  source: 'blob', provider: null, state: 'available',
 });
 const record = (tracks: CloudTrack[]): CloudAlbum => ({ key: 'k', album: 'Clandestino', artist: 'Manu Chao', tracks, addedAt: 1, year: 0 });
 const STORED_KEY = 'd90d382db82e7ba38c335b59ae3eaf33';

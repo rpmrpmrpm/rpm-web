@@ -8,7 +8,7 @@ export class ApiError extends Error {
     message: string,
     // For a 503 that names a Retry-After: the API is still asking, and says when to ask again.
     readonly retryAfterMs: number | null = null,
-    // What a refusal (400, 409, 422) says in its body, as JSON: why the server refused, for the caller to tell
+    // What a refusal (400, 404, 409, 422) says in its body, as JSON: why the server refused, for the caller to tell
     // the reader. Null for other failures and for a body that is not JSON.
     readonly said: unknown = null,
   ) {
@@ -93,8 +93,9 @@ export async function lastOf<T>(reply: Reply<T>): Promise<Reply<T>> {
   return (reply.later ? await reply.later : null) ?? reply;
 }
 
-// The answers whose body says why the server refused.
-const REFUSALS = new Set([400, 409, 422]);
+// The answers whose body says why the server refused. A 404 from the stream route says why a linked
+// track cannot be played: the file is missing, the storage is unlinked, or it needs a sign-in.
+const REFUSALS = new Set([400, 404, 409, 422]);
 
 const ATTEMPTS = 3;
 const FIRST_WAIT_MS = 400;

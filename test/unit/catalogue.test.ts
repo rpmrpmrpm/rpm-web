@@ -40,6 +40,23 @@ describe('the catalogue', () => {
     expect(catalogue.albums.map((a) => a.album)).toEqual(['new']);
   });
 
+  it('missing rows are not in the catalogue', async () => {
+    const linked = (id: string, state: string) =>
+      readTrack({ rpmId: id, relativePath: `B/${id}/1.flac`, album: id, source: 'linked', provider: 'dropbox', state });
+    const listed = [track('a'), linked('gone', 'missing'), linked('locked', 'needs-signin')];
+
+    const catalogue = new Catalogue({ list: async () => listed }, memoryStore());
+    await catalogue.open('u1');
+    expect(catalogue.tracks.map((t) => t.rpmId)).toEqual(['a', 'locked']);
+    expect(catalogue.albums.map((a) => a.album).sort()).toEqual(['a', 'locked']);
+
+    // The copy kept in this browser is read the same way.
+    const again = new Catalogue({ list: () => new Promise<CloudTrack[]>(() => {}) }, memoryStore(listed));
+    void again.open('u1');
+    await vi.waitFor(() => expect(again.state).toBe('ready'));
+    expect(again.tracks.map((t) => t.rpmId)).toEqual(['a', 'locked']);
+  });
+
   it('keeps the copy on screen when the read fails, and says it is stale', async () => {
     const catalogue = new Catalogue({ list: async () => { throw new Error('down'); } }, memoryStore([track('old')]));
     await catalogue.open('u1');

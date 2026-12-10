@@ -46,7 +46,7 @@ const signer: Signer = {
     const signs = (window as unknown as { signs: string[] }).signs;
     await new Promise((done) => setTimeout(done, window.signDelay ?? 0));
     signs.push(rpmId);
-    return { url: new URL(`/proof/tracks/${rpmId}.${extension}`, location.href).href, kilobits: 0, live: false };
+    return { url: new URL(`/proof/tracks/${rpmId}.${extension}`, location.href).href, kilobits: 0, live: false, expiresInSeconds: 0 };
   },
   async requestRendition() {},
 };

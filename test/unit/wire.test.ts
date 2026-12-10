@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { ApiError } from '../../src/api/http';
-import { durationSeconds, isExplicit, readPage, readQuota, readStream, readTrack } from '../../src/api/wire';
+import { durationSeconds, isExplicit, isLinked, readPage, readQuota, readStream, readTrack } from '../../src/api/wire';
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8'));
 
@@ -22,6 +22,26 @@ describe('the wire shapes', () => {
     const track = readTrack({ rpmId: 'abc' });
     expect(track).toMatchObject({ sha256: '', title: null, tags: null, addedAt: 0, updatedAt: 0 });
     expect(durationSeconds(track)).toBe(0);
+  });
+
+  it('reads a linked row', () => {
+    const track = readTrack({ rpmId: 'l1', sha256: null, source: 'linked', provider: 'dropbox', state: 'needs-signin' });
+    expect(track).toMatchObject({ sha256: '', source: 'linked', provider: 'dropbox', state: 'needs-signin' });
+    expect(isLinked(track)).toBe(true);
+    expect(readTrack({ rpmId: 'l2', source: 'linked', provider: 'onedrive', state: 'missing' }).state).toBe('missing');
+  });
+
+  it('an old row reads as blob and available', () => {
+    const track = readTrack({ rpmId: 'abc' });
+    expect(track).toMatchObject({ source: 'blob', provider: null, state: 'available' });
+    expect(isLinked(track)).toBe(false);
+    // A value this app does not know is read as the plain case, so the row stays on the wall.
+    expect(readTrack({ rpmId: 'x', source: 'tape', state: 'resting' })).toMatchObject({ source: 'blob', state: 'available' });
+  });
+
+  it('stream keeps expiresInSeconds', () => {
+    expect(readStream({ url: 'https://content.example/f', kilobits: 0, expiresInSeconds: 14400 }).expiresInSeconds).toBe(14400);
+    expect(readStream({ url: 'https://x' }).expiresInSeconds).toBe(0);
   });
 
   it('refuses a row with no id, because a row with no id cannot be played or listed', () => {

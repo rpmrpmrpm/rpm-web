@@ -68,6 +68,9 @@ export class Catalogue {
   }
 
   private show(tracks: CloudTrack[]) {
+    // A linked file that is gone from the provider is not shown. If it comes back, the next read
+    // lists it again.
+    tracks = tracks.filter((track) => track.state !== 'missing');
     this.tracks = tracks;
     this.albums = sortAlbums(groupAlbums(tracks), this.ordering, this.playsOf);
   }

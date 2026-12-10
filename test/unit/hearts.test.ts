@@ -18,6 +18,9 @@ const song = (rpmId: string, over: Partial<CloudTrack> = {}, at = 0): CloudTrack
   addedAt: 1,
   updatedAt: 1,
   tags: { albumArtist: 'Album Artist', favorite: at > 0, favoritedAt: at },
+  source: 'blob',
+  provider: null,
+  state: 'available',
   ...over,
 });
 

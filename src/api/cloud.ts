@@ -16,7 +16,9 @@ export class CloudClient {
 
   page(cursor: string | null, signal?: AbortSignal): Promise<CloudPage> {
     const after = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
-    return this.api.json(`cloud/list?limit=${PAGE_SIZE}${after}`, readPage, { signal });
+    // linked=1: this app lists the tracks of linked storage too. Without it the API leaves them out,
+    // for apps that cannot play them.
+    return this.api.json(`cloud/list?limit=${PAGE_SIZE}&linked=1${after}`, readPage, { signal });
   }
 
   // The whole library. A failure on any page fails the whole read: a partial list must not be taken

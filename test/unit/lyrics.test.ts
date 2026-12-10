@@ -167,6 +167,9 @@ const track = (over: Partial<CloudTrack> = {}): CloudTrack => ({
   addedAt: 0,
   updatedAt: 0,
   tags: { durationSeconds: 239 },
+  source: 'blob',
+  provider: null,
+  state: 'available',
   ...over,
 });
 

@@ -57,6 +57,13 @@ describe('calls to the services', () => {
     expect((error as ApiError).said).toEqual({ reason: 'tooSoon', nextChangeAt: 42 });
   });
 
+  it('a 404 body is readable as said', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(answer(404, { reason: 'missing' }));
+    const error = await new Api('/api/', tokens(), fetcher, noWait).call('cloud/stream/x').catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ status: 404, said: { reason: 'missing' } });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('says nothing for a refusal whose body is not JSON', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(new Response('no', { status: 400 }));
     const error = (await new Api('/api/', tokens(), fetcher, noWait).call('profile', { method: 'PUT', body: {} }).catch((caught: unknown) => caught)) as ApiError;
@@ -87,6 +94,12 @@ describe('reading the library', () => {
     const tracks = await cloud.list();
     expect(tracks.map((t) => t.rpmId)).toEqual(['a', 'b']);
     expect(fetcher.mock.calls[1]?.[0]).toContain('cursor=next%20page');
+  });
+
+  it('the list asks for linked rows', async () => {
+    const fetcher = vi.fn(async (_url: string) => answer(200, { files: [], cursor: null }));
+    await new CloudClient(new Api('/api/', tokens(), fetcher as typeof fetch, noWait)).list();
+    expect(fetcher.mock.calls[0]?.[0]).toContain('linked=1');
   });
 
   it('fails as a whole when a later page fails, so a part is not taken for the library', async () => {

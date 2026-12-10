@@ -61,7 +61,7 @@ describe('no path writes an rpm id as a MusicBrainz id', () => {
     expect(sidecar.MusicBrainzRecordingId).toBe(MB);
   });
 
-  const track: CloudTrack = { rpmId: 'a', sha256: 's', relativePath: null, originalSize: 1, title: 'One', artist: 'Band', album: 'Album', addedAt: 1, updatedAt: 1, tags: { mbReleaseId: MB } };
+  const track: CloudTrack = { rpmId: 'a', sha256: 's', relativePath: null, originalSize: 1, title: 'One', artist: 'Band', album: 'Album', addedAt: 1, updatedAt: 1, tags: { mbReleaseId: MB }, source: 'blob', provider: null, state: 'available' };
 
   // An rpm id typed over a MusicBrainz id is no id: the field is emptied, as the desktop's full overwrite does.
   it('an edit of the catalogue row', () => {

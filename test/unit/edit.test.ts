@@ -8,7 +8,7 @@ import { CatalogEdits, changesSidecar, mergeSidecar, pushFor, tagsFor, type Trac
 import type { TagSet } from '../../src/library/tag-fields';
 
 const song = (rpmId: string, tags: CloudTrack['tags'] = { albumArtist: 'Manu Chao', year: 1998, trackNumber: 1, genre: 'Latin' }): CloudTrack => ({
-  rpmId, sha256: 's', relativePath: null, originalSize: 1, title: 'Bongo Bong', artist: 'Manu Chao', album: 'Clandestino', addedAt: 1, updatedAt: 1, tags,
+  rpmId, sha256: 's', relativePath: null, originalSize: 1, title: 'Bongo Bong', artist: 'Manu Chao', album: 'Clandestino', addedAt: 1, updatedAt: 1, tags, source: 'blob', provider: null, state: 'available',
 });
 const record = (tracks: CloudTrack[]): CloudAlbum => ({ key: 'k', album: 'Clandestino', artist: 'Manu Chao', tracks, addedAt: 1, year: 1998 });
 const unmarked = { on: false, at: 0 };

@@ -5,7 +5,7 @@ import { albumFields, dominant, findAlbums } from '../../src/import/from-collect
 import type { CloudAlbum } from '../../src/library/albums';
 
 const track = (album: string | null, tags: CloudTrack['tags']): CloudTrack => ({
-  rpmId: 'id', sha256: 's', relativePath: null, originalSize: 1, title: 't', artist: 'a', album, addedAt: 1, tags, updatedAt: 1,
+  rpmId: 'id', sha256: 's', relativePath: null, originalSize: 1, title: 't', artist: 'a', album, addedAt: 1, tags, updatedAt: 1, source: 'blob', provider: null, state: 'available',
 });
 const record = (name: string, artist: string, tracks: CloudTrack[] = [], year = 0): CloudAlbum => ({ key: name, album: name, artist, tracks, addedAt: 1, year });
 
