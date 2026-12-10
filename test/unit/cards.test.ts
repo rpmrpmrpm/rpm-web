@@ -95,11 +95,18 @@ describe('the credits', () => {
       return { Conductor: 'Colin Davis', Art: 'AAAA' };
     });
     const tags = new RemoteTags({ read });
-    await expect(tags.of('r1')).rejects.toThrow();
+    await expect(tags.of({ rpmId: 'r1', source: 'blob' })).rejects.toThrow();
     fail = false;
-    expect(await tags.of('r1')).toEqual({ Conductor: 'Colin Davis' });
-    await tags.of('r1');
+    expect(await tags.of({ rpmId: 'r1', source: 'blob' })).toEqual({ Conductor: 'Colin Davis' });
+    await tags.of({ rpmId: 'r1', source: 'blob' });
     expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("a linked track's credits read no sidecar", async () => {
+    const read = vi.fn(async () => ({ Conductor: 'Colin Davis' }));
+    const tags = new RemoteTags({ read });
+    expect(await tags.of({ rpmId: 'l1', source: 'linked' })).toBeNull();
+    expect(read).not.toHaveBeenCalled();
   });
 });
 

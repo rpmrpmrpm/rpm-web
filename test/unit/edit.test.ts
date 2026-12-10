@@ -10,6 +10,7 @@ import type { TagSet } from '../../src/library/tag-fields';
 const song = (rpmId: string, tags: CloudTrack['tags'] = { albumArtist: 'Manu Chao', year: 1998, trackNumber: 1, genre: 'Latin' }): CloudTrack => ({
   rpmId, sha256: 's', relativePath: null, originalSize: 1, title: 'Bongo Bong', artist: 'Manu Chao', album: 'Clandestino', addedAt: 1, updatedAt: 1, tags, source: 'blob', provider: null, state: 'available',
 });
+const linkedSong = (rpmId: string): CloudTrack => ({ ...song(rpmId), sha256: '', source: 'linked', provider: 'dropbox' });
 const record = (tracks: CloudTrack[]): CloudAlbum => ({ key: 'k', album: 'Clandestino', artist: 'Manu Chao', tracks, addedAt: 1, year: 1998 });
 const unmarked = { on: false, at: 0 };
 const asRead = (track: CloudTrack, sidecar: TagSet | null = null) => tagsFor(track, sidecar);
@@ -137,8 +138,42 @@ describe('saving', () => {
       read: vi.fn(async (rpmId: string) => (rpmId in sidecars ? sidecars[rpmId]! : { RpmId: rpmId, Title: 'Bongo Bong' })),
       write: vi.fn(async () => {}),
     };
-    return { pushed, posted, deleted, covers, transfers, favorites, store, edits: new CatalogEdits(api as never, covers as never, transfers, favorites as never, store) };
+    const linked = { putLinkedEdits: vi.fn(async (_rpmId: string, _edits: Record<string, unknown>) => 42) };
+    return { pushed, posted, deleted, covers, transfers, favorites, store, linked, edits: new CatalogEdits(api as never, covers as never, transfers, favorites as never, store, linked) };
   }
+
+  it('reading a linked track does not ask for a sidecar', async () => {
+    const { store, edits } = stage();
+    const [tags] = await edits.read([linkedSong('l1')]);
+    expect(store.read).not.toHaveBeenCalled();
+    expect(tags).toMatchObject({ Title: 'Bongo Bong', Genre: 'Latin', Year: 1998 });
+  });
+
+  it('saving a linked track sends only the edit route fields to the edit route', async () => {
+    const { pushed, store, linked, edits } = stage();
+    const count = await edits.save([edited(linkedSong('l1'), { Title: 'Bongo Bong (live)', Genre: '', TrackCount: 14, Conductor: 'Karajan', Lyrics: 'la la' })]);
+    expect(count).toBe(1);
+    // An emptied genre is sent as empty, so the edit clears it; the conductor and the lyrics cannot be sent.
+    expect(linked.putLinkedEdits).toHaveBeenCalledWith('l1', { title: 'Bongo Bong (live)', genre: '', trackCount: 14 });
+    expect(store.read).not.toHaveBeenCalled();
+    expect(store.write).not.toHaveBeenCalled();
+    expect(pushed).toEqual([]);
+  });
+
+  it("a linked track's favourite is not put into catalog tags", async () => {
+    const { pushed, linked, edits } = stage();
+    await edits.save([edited(linkedSong('l1'), { Year: 2001 }), edited(song('a'), { Year: 2001 })]);
+    expect(pushed.flatMap((push) => push.items.map((item) => item.rpmId))).toEqual(['a']);
+    const sent = linked.putLinkedEdits.mock.calls[0]?.[1];
+    expect(sent).toEqual({ year: 2001 });
+    expect(sent).not.toHaveProperty('favorite');
+  });
+
+  it('never empties the name of a linked track, and sends nothing when nothing on the route changed', async () => {
+    const { linked, edits } = stage();
+    expect(await edits.save([edited(linkedSong('l1'), { Title: '', Conductor: 'Karajan' })])).toBe(0);
+    expect(linked.putLinkedEdits).not.toHaveBeenCalled();
+  });
 
   it('pushes every changed track with its mark, and says how many', async () => {
     const { pushed, edits } = stage();
@@ -200,7 +235,7 @@ describe('saving', () => {
 
   it('lets a refusal through, so the window can say so', async () => {
     const api = { call: vi.fn(async () => { throw new ApiError(500, 'no'); }), json: vi.fn() };
-    const edits = new CatalogEdits(api as never, {} as never, { put: vi.fn() }, { marks: { markOf: () => unmarked } } as never, { read: vi.fn(), write: vi.fn() });
+    const edits = new CatalogEdits(api as never, {} as never, { put: vi.fn() }, { marks: { markOf: () => unmarked } } as never, { read: vi.fn(), write: vi.fn() }, { putLinkedEdits: vi.fn() });
     await expect(edits.save([edited(song('a'), { Genre: 'Rock' })])).rejects.toThrow();
   });
 

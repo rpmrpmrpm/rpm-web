@@ -107,7 +107,7 @@
     if (!playing) return;
     cardsAsked = true;
     void remoteTags
-      .of(playing.rpmId)
+      .of(playing)
       .catch(() => null)
       .then((sidecar) => {
         if (!current) return;

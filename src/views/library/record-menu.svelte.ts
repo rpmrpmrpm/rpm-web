@@ -8,6 +8,7 @@ import { favorites, player, playlists, session } from '../../app';
 import type { CloudTrack } from '../../api/wire';
 import { icons } from '../../design/icons';
 import type { CloudAlbum } from '../../library/albums';
+import { deletable } from '../../library/linked';
 import { foldersIn, type CloudPlaylist } from '../../library/playlists';
 import { recommendOfAlbum, recommendOfTrack } from '../../social/recommend-of';
 import { text } from '../../strings/loc';
@@ -72,6 +73,15 @@ function toPlaylist(tracks: readonly CloudTrack[], label: string, nowPlaying: bo
   };
 }
 
+// Delete from the cloud, for the tracks rpm may delete. A linked track's file is in the person's own storage,
+// so a record or a selection of linked tracks has no Delete, and a mixed one deletes only rpm's own tracks.
+function deleteEntry(tracks: readonly CloudTrack[], name: (count: number) => string, wholeAlbum: boolean): MenuEntry[] {
+  const gone = deletable(tracks);
+  if (!gone.length) return [];
+  const whole = wholeAlbum && gone.length === tracks.length;
+  return [{ label: text('Delete_Cloud'), glyph: icons.trash, run: () => (asked.deleting = { tracks: gone, name: name(gone.length), wholeAlbum: whole }) }];
+}
+
 // Recommend, for a signed-in reader: it posts the item on their page with a note. Nothing for an item without a name.
 export function recommendEntry(what: Recommend | null): MenuEntry[] {
   if (!what || !session.user) return [];
@@ -102,7 +112,7 @@ export async function albumMenu(album: CloudAlbum, place: 'collection' | 'page')
     { label: text('AlbumMenu_WriteReview'), glyph: icons.edit, run: () => (asked.reviewing = album) },
     ...recommendEntry(recommendOfAlbum(album)),
     'rule',
-    { label: text('Delete_Cloud'), glyph: icons.trash, run: () => (asked.deleting = { tracks, name: album.album, wholeAlbum: true }) },
+    ...deleteEntry(tracks, (count) => (count === tracks.length ? album.album : text('AlbumPicker_Tracks', count)), true),
   ];
 }
 
@@ -126,7 +136,7 @@ export function trackMenu(track: CloudTrack, list: readonly CloudTrack[], index:
     'rule',
     ...(options.album ? [{ label: text('AlbumMenu_AlbumPage'), glyph: icons.album, run: () => (asked.opening = options.album!) }] : []),
     'rule',
-    { label: text('Delete_Cloud'), glyph: icons.trash, run: () => (asked.deleting = { tracks: [track], name: track.title ?? '', wholeAlbum: false }) },
+    ...deleteEntry([track], () => track.title ?? '', false),
   ];
 }
 
@@ -143,7 +153,7 @@ export function selectionMenu(tracks: readonly CloudTrack[]): MenuEntry[] {
     { label: text('Review_CtxRecognize'), glyph: icons.fingerprint, run: () => (asked.editing = { kind: 'recognise', tracks }) },
     { label: text('Queue_CtxNameTracks'), glyph: icons.tag, run: () => (asked.editing = { kind: 'release', tracks }) },
     'rule',
-    { label: text('Delete_Cloud'), glyph: icons.trash, run: () => (asked.deleting = { tracks, name: text('AlbumPicker_Tracks', tracks.length), wholeAlbum: false }) },
+    ...deleteEntry(tracks, (count) => text('AlbumPicker_Tracks', count), false),
   ];
 }
 

@@ -33,7 +33,7 @@
     <button class="deck-pill home" class:on={atHome} title={text('Deck_HomeTip')} aria-label={text('Deck_HomeTip')} aria-pressed={atHome} onclick={onHome}><i class="icon">{icons.home}</i></button>
     <button class="deck-pill" title={text('Rpm_Search_Library')} aria-label={text('Rpm_Search_Library')} onclick={onSearch}><i class="icon">{icons.search}</i></button>
     {#if now.trouble}
-      <span class="trouble" role="status"><i class="icon">{icons.warning}</i>{text(now.trouble)}</span>
+      <span class="trouble" role="status"><i class="icon">{icons.warning}</i>{text(now.trouble.key, ...now.trouble.args)}</span>
     {/if}
   </div>
 

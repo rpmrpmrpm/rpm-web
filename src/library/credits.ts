@@ -39,13 +39,16 @@ export function creditsOf(track: CloudTrack, sidecar: TagSet | null): Credit[] {
 export const sidecarText = (sidecar: TagSet | null, field: string): string | null => textOf(sidecar?.[field]);
 
 // The sidecars Track info has read this visit, without their pictures. A track with none is remembered as none;
-// a read that failed is not remembered, and is asked again next time.
+// a read that failed is not remembered, and is asked again next time. A linked track has no sidecar, so it is not
+// asked for: its credits are the row's own tags.
 export class RemoteTags {
   private readonly held = new Map<string, Promise<TagSet | null>>();
 
   constructor(private readonly sidecars: Pick<Sidecars, 'read'>) {}
 
-  of(rpmId: string): Promise<TagSet | null> {
+  of(track: Pick<CloudTrack, 'rpmId' | 'source'>): Promise<TagSet | null> {
+    if (track.source === 'linked') return Promise.resolve(null);
+    const rpmId = track.rpmId;
     let asked = this.held.get(rpmId);
     if (!asked) {
       asked = this.sidecars.read(rpmId).then((sidecar) => {

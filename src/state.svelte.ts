@@ -3,6 +3,7 @@
 
 import type { CloudTrack } from './api/wire';
 import { catalogue, favorites, player, playLog, tuner } from './app';
+import type { Trouble } from './audio/linked';
 import type { Repeat } from './audio/player';
 import type { CloudAlbum } from './library/albums';
 import type { CatalogueState } from './library/catalogue';
@@ -18,7 +19,7 @@ export const now = $state({
   wantsToPlay: false,
   stopped: false,
   loading: false,
-  trouble: null as string | null,
+  trouble: null as Trouble | null,
   repeat: 'off' as Repeat,
   shuffled: false,
   volume: 1,

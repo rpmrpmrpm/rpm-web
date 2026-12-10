@@ -140,6 +140,13 @@ export const TAG_FIELDS: readonly TagField[] = [
 
 const BY_KEY = new Map(TAG_FIELDS.map((tag) => [tag.key, tag]));
 
+// The fields PUT cloud/linked/edits takes. A linked track has no sidecar, so these are the only fields
+// rpm can change on one.
+export const LINKED_FIELDS: ReadonlySet<string> = new Set(['Title', 'Artist', 'Album', 'AlbumArtist', 'Genre', 'Year', 'TrackNumber', 'TrackCount', 'DiscNumber', 'DiscCount']);
+
+// Whether a window may change a field. anyLinked: one of the tracks it edits is a linked track.
+export const editable = (key: string, anyLinked: boolean): boolean => !anyLinked || LINKED_FIELDS.has(key);
+
 export function tagField(key: string): TagField {
   const found = BY_KEY.get(key);
   if (!found) throw new Error(`No tag field ${key}.`);

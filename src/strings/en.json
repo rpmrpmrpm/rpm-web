@@ -300,6 +300,8 @@
 "Library_ViewAlbums": "Album list",
 "Library_ViewGrid": "Album grid",
 "Library_ViewTable": "Data table",
+"Linked_PlayMissing": "This file is no longer in {0}.",
+"Linked_PlayNeedsSignin": "Sign in to {0} again in Settings to play this track.",
 "Login_Apple": "Apple",
 "Login_BrowserTimedOut": "Sign-in was not completed in your browser. Please try again.",
 "Login_ContinueWith": "Continue with",

@@ -150,7 +150,7 @@ export const favorites = new Favorites(api);
 export const profiles = new Profiles(api);
 export const sidecars = new Sidecars(api, browserTransfers);
 export const readings = new Readings(api);
-export const catalogEdits = new CatalogEdits(api, covers, browserTransfers, favorites, sidecars);
+export const catalogEdits = new CatalogEdits(api, covers, browserTransfers, favorites, sidecars, cloud);
 export const albumRatings = new AlbumRatings(() => localStorage);
 export const releaseLookup = new ReleaseLookup(api);
 export const coverSearch = new CoverSearch(api);

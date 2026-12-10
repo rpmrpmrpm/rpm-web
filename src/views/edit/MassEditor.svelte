@@ -4,12 +4,12 @@
   // shows its value. One they differ on says so, and offers each value they hold.
   import { untrack } from 'svelte';
 
-  import type { CloudTrack } from '../../api/wire';
+  import { isLinked, type CloudTrack } from '../../api/wire';
   import { catalogEdits, catalogue } from '../../app';
   import { icons } from '../../design/icons';
   import type { CloudAlbum } from '../../library/albums';
   import type { Picture, PictureChange, TrackEdit } from '../../library/edit';
-  import { genreSuggestions, readField, styleSuggestions, summarise, tagField, writeField, type FieldSummary, type TagSet } from '../../library/tag-fields';
+  import { editable, genreSuggestions, readField, styleSuggestions, summarise, tagField, writeField, type FieldSummary, type TagSet } from '../../library/tag-fields';
   import { text } from '../../strings/loc';
   import CoverFinder from '../import/CoverFinder.svelte';
   import ReleaseLookup from '../import/ReleaseLookup.svelte';
@@ -27,6 +27,9 @@
 
   const KEYS = keysOf(MASS_LAYOUT);
   const chosen = untrack(() => [...tracks]);
+  // A selection with a linked track: only the fields of a track's row can be changed, and the rest cannot be
+  // ticked.
+  const open = (key: string) => editable(key, chosen.some(isLinked));
 
   // The records the selection reaches. A tick on a record's field reaches every one of them, which the caution
   // band says before anything is filled in.
@@ -154,11 +157,11 @@
 {#snippet field(key: string, pair?: string)}
   {@const tag = tagField(key)}
   <FormRow label={text(tag.label)} top={tag.multiline || tag.lines}>
-    {#snippet tick()}<input type="checkbox" aria-label={text(tag.label)} bind:checked={ticked[key]} />{/snippet}
+    {#snippet tick()}<input type="checkbox" aria-label={text(tag.label)} disabled={!open(key)} bind:checked={ticked[key]} />{/snippet}
     <FieldBox {tag} disabled={!ticked[key]} placeholder={placeholderFor(key)} bind:value={values[key]} suggestions={suggestionsFor(key)} />
     {#if pair}
       <span class="of">{text('MassEdit_Of')}</span>
-      <input type="checkbox" aria-label={text(tagField(pair).label)} bind:checked={ticked[pair]} />
+      <input type="checkbox" aria-label={text(tagField(pair).label)} disabled={!open(pair)} bind:checked={ticked[pair]} />
       <FieldBox tag={tagField(pair)} disabled={!ticked[pair]} placeholder={placeholderFor(pair)} bind:value={values[pair]} />
     {/if}
   </FormRow>

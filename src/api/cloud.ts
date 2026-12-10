@@ -7,6 +7,21 @@ import { readPage, readQuota, readStream, type CloudPage, type CloudQuota, type 
 
 const PAGE_SIZE = 2000;
 
+// Tag changes to a linked track, for PUT cloud/linked/edits. Left out means "not changed". An empty text
+// or a zero clears the field.
+export interface LinkedEdits {
+  title?: string;
+  artist?: string;
+  album?: string;
+  albumArtist?: string;
+  genre?: string;
+  year?: number;
+  trackNumber?: number;
+  trackCount?: number;
+  discNumber?: number;
+  discCount?: number;
+}
+
 export class CloudClient {
   constructor(private readonly api: Api) {}
 
@@ -62,6 +77,13 @@ export class CloudClient {
   // Moves the date added of tracks the account holds earlier (unix seconds), at most 200 per call.
   async putTrackAdded(tracks: { rpmId: string; addedAt: number }[]): Promise<void> {
     await this.api.call('cloud/track-added', { method: 'PUT', body: { tracks } });
+  }
+
+  // Changes the tags of a linked track. A linked track has no sidecar and catalog/tags does not take it.
+  // Returns the store's stamp for the row.
+  async putLinkedEdits(rpmId: string, edits: LinkedEdits): Promise<number> {
+    const answer = await this.api.json(`cloud/linked/edits/${encodeURIComponent(rpmId)}`, (raw) => raw as { updatedAt?: number }, { method: 'PUT', body: edits });
+    return typeof answer.updatedAt === 'number' ? answer.updatedAt : 0;
   }
 
   async remove(rpmId: string): Promise<void> {

@@ -1,6 +1,7 @@
 // The player: the queue, what the keys do, and which track is signed and handed to the stream.
 
 import { EQ_BANDS } from './equalizer.js';
+import { refusalMessage, refusalOf, type Trouble } from './linked';
 import { heardListen, ListenTally, type HeardListen, type Listened } from './listen';
 import type { CloudClient } from '../api/cloud';
 import type { CloudStream, CloudTrack } from '../api/wire';
@@ -23,6 +24,8 @@ const EQUALIZER_KEY = 'rpm-equalizer';
 const MOST_STEP_SECONDS = 2;
 export const LOCK_SCREEN_ART = 512;
 
+const UNREACHABLE: Trouble = { key: 'Rpm_Playback_Unreachable', args: [] };
+
 const name = (track: CloudTrack) => track.relativePath?.split('/').pop() ?? `${track.rpmId}.flac`;
 
 export type Signer = Pick<CloudClient, 'stream' | 'requestRendition'>;
@@ -42,8 +45,8 @@ export class Player {
   duration = 0;
   loaded: Loaded = 'nothing';
   starting = false;
-  // The strings.json key of what went wrong with the last track, or null.
-  trouble: string | null = null;
+  // What went wrong with the last track, or null.
+  trouble: Trouble | null = null;
   repeat: Repeat = 'off';
   isShuffled = false;
   normalize: NormalizeMode = 'album';
@@ -79,6 +82,9 @@ export class Player {
   // The entry the playhead is on, so a track repeated with itself still counts as a crossing.
   private currentEntry: string | null = null;
   private signing = false;
+  // How many refused tracks the look-ahead has passed over since a track was last signed. A queue in which
+  // every track is refused, with repeat on, would otherwise go round for ever.
+  private passedOver = 0;
   // The key press whose track is being signed, until that track is in the stream. The stream has nothing to make
   // meanwhile and says it ran dry, which is not the end of the queue: see onDrained.
   private handingOver: object | null = null;
@@ -265,6 +271,7 @@ export class Player {
     this.seconds = startAt ?? 0;
     this.duration = row.track.tags?.durationSeconds ?? 0;
     this.trouble = null;
+    this.passedOver = 0;
     this.starting = true;
     this.settling = true;
     this.tail = index;
@@ -308,7 +315,7 @@ export class Player {
       try {
         signed = await this.sign(row, attempt.signal);
       } catch (error) {
-        if (attempt.isLive) this.cannotPlay(error);
+        if (attempt.isLive) this.cannotPlay(error, row);
         return;
       }
       if (!attempt.isLive) return;
@@ -324,11 +331,12 @@ export class Player {
     void this.handAfterTail();
   }
 
-  private cannotPlay(error: unknown) {
+  private cannotPlay(error: unknown, row: QueueRow) {
     this.starting = false;
     this.settling = false;
     this.audio.muted = false;
-    this.trouble = error instanceof DOMException ? null : 'Rpm_Playback_Unreachable';
+    const refusal = refusalOf(error);
+    this.trouble = error instanceof DOMException ? null : refusal ? refusalMessage(refusal, row.track.provider) : UNREACHABLE;
     this.changed();
   }
 
@@ -365,11 +373,13 @@ export class Player {
     const row = this.queue[position]!;
     const moves = this.moves;
     this.signing = true;
+    let passed = false;
     try {
       const signed = await this.sign(row);
 
       // A key press while signing: this hand-over was for a position that is gone.
       if (moves !== this.moves) return;
+      this.passedOver = 0;
 
       if (signed.live) {
         void this.cloud.requestRendition([row.track.rpmId], signed.kilobits).catch(() => {});
@@ -378,11 +388,22 @@ export class Player {
       }
       this.tail = position;
       this.stream.add(this.entryOf(row, signed.url));
-    } catch {
-      // The track is signed again when it is reached.
+    } catch (error) {
+      // A refused linked track does not play until the person acts (signs in again, or the file comes
+      // back). It is passed over with a message, and the track after it is signed. Any other failure is
+      // tried again when the track is reached.
+      const refusal = refusalOf(error);
+      if (refusal && moves === this.moves && this.passedOver < this.queue.length) {
+        this.passedOver++;
+        this.trouble = refusalMessage(refusal, row.track.provider);
+        this.tail = position;
+        passed = true;
+        this.changed();
+      }
     } finally {
       this.signing = false;
     }
+    if (passed) await this.handAfterTail();
   }
 
   private waitingLive: { row: QueueRow; position: number; url: string } | null = null;
@@ -408,19 +429,23 @@ export class Player {
     const row = this.entries.get(failure.id);
     if (!row) return;
 
+    let trouble = UNREACHABLE;
     if (this.retries.mayRetry(row.track.rpmId)) {
       try {
         const signed = await this.sign(row);
         this.stream.add(this.entryOf(row, signed.url, failure.at), true);
         return;
-      } catch {
-        // Falls through to moving on.
+      } catch (error) {
+        // Falls through to moving on. A refusal is an answer about the file or the account, so it is said
+        // as such and the track is not tried again.
+        const refusal = refusalOf(error);
+        if (refusal) trouble = refusalMessage(refusal, row.track.provider);
       }
     }
 
     // Out of goes. The queue carries on after this row, wherever it stands. If nothing was ever heard
     // of it, the listener still needs to hear what follows, so the start is finished here too.
-    this.trouble = 'Rpm_Playback_Unreachable';
+    this.trouble = trouble;
     this.tail = this.queue.indexOf(row);
     this.changed();
     await this.onDrained();
@@ -484,7 +509,7 @@ export class Player {
 
   private onBroken(said: string) {
     console.error('playback:', said);
-    this.trouble = 'Rpm_Playback_Unreachable';
+    this.trouble = UNREACHABLE;
     this.starting = false;
     this.settling = false;
     this.audio.muted = false;

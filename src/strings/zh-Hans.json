@@ -300,6 +300,8 @@
 "Library_ViewAlbums": "专辑列表",
 "Library_ViewGrid": "专辑网格",
 "Library_ViewTable": "数据表",
+"Linked_PlayMissing": "此文件已不在 {0} 中。",
+"Linked_PlayNeedsSignin": "请在设置中重新登录 {0} 以播放此曲目。",
 "Login_Apple": "Apple",
 "Login_BrowserTimedOut": "未在浏览器中完成登录，请重试。",
 "Login_ContinueWith": "使用以下方式继续",

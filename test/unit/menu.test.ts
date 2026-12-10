@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { readTrack } from '../../src/api/wire';
+import { deletable } from '../../src/library/linked';
 import { tidy, type MenuEntry } from '../../src/views/menu/entries';
 
 const item = (label: string): MenuEntry => ({ label });
@@ -16,5 +18,15 @@ describe('a menu', () => {
 
   it('is empty when there is nothing to offer', () => {
     expect(tidy(['rule', 'rule'])).toEqual([]);
+  });
+});
+
+describe('delete', () => {
+  it('a linked track has no delete entry', () => {
+    const own = readTrack({ rpmId: 'own' });
+    const linked = readTrack({ rpmId: 'linked', source: 'linked', provider: 'onedrive' });
+    // The file of a linked track is in the person's own storage, so rpm never offers to delete it.
+    expect(deletable([linked])).toEqual([]);
+    expect(deletable([own, linked])).toEqual([own]);
   });
 });

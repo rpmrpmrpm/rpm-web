@@ -5,12 +5,12 @@
   // that was split in two is repaired.
   import { untrack } from 'svelte';
 
-  import type { CloudTrack } from '../../api/wire';
+  import { isLinked, type CloudTrack } from '../../api/wire';
   import { catalogEdits, catalogue, covers, readings } from '../../app';
   import { icons } from '../../design/icons';
   import { KEY_TOO_CLOSE, type Reading } from '../../library/analysis';
   import { rowTags, type PictureChange, type TrackEdit } from '../../library/edit';
-  import { genreSuggestions, readField, styleSuggestions, tagField, writeField, type TagSet } from '../../library/tag-fields';
+  import { editable, genreSuggestions, readField, styleSuggestions, tagField, writeField, type TagSet } from '../../library/tag-fields';
   import type { CloudAlbum } from '../../library/albums';
   import { albumFields } from '../../import/from-collection';
   import type { PickedPicture } from '../../import/cover-search';
@@ -43,6 +43,10 @@
   const confidence = (value: number | null) => (value === null ? '' : `   ${text('Details_Confidence', value.toFixed(2))}`);
 
   const KEYS = [...keysOf(TRACK_LAYOUT), 'Bpm', 'MusicalKey', 'Lyrics'];
+
+  // A linked track has no sidecar: only the fields of its row can be changed, and the rest are shown locked.
+  const linked = untrack(() => isLinked(track));
+  const open = (key: string) => editable(key, linked);
 
   const album: CloudAlbum | null = untrack(() => albumOf(track));
   // What the record's other tracks say, from the catalogue. The fields it does not hold are not compared.
@@ -167,13 +171,13 @@
     const [row] = rows;
     if (!row || !before) return;
     const changed = changedBy(row, afterOf(before));
-    for (const [key, value] of Object.entries(changed)) if (KEYS.includes(key)) values[key] = readField({ [key]: value }, key);
+    for (const [key, value] of Object.entries(changed)) if (KEYS.includes(key) && open(key)) values[key] = readField({ [key]: value }, key);
     if (row.cover) takeCover(row.cover);
   }
 
   function pickedAlbum(picked: CloudAlbum) {
     picking = false;
-    for (const [key, value] of Object.entries(albumFields(picked))) values[key] = readField({ [key]: value }, key);
+    for (const [key, value] of Object.entries(albumFields(picked))) if (open(key)) values[key] = readField({ [key]: value }, key);
     void covers.picture(picked).then((picture) => picture && takeCover(picture), () => {});
   }
 
@@ -196,10 +200,10 @@
   {@const tag = tagField(key)}
   {@const marked = markerKey(pair ?? key)}
   <FormRow label={text(tag.label)} top={tag.multiline || tag.lines}>
-    <FieldBox {tag} bind:value={values[key]} suggestions={suggestionsFor(key)} />
+    <FieldBox {tag} disabled={!open(key)} bind:value={values[key]} suggestions={suggestionsFor(key)} />
     {#if pair}
       <span class="of">{text('MassEdit_Of')}</span>
-      <FieldBox tag={tagField(pair)} bind:value={values[pair]} />
+      <FieldBox tag={tagField(pair)} disabled={!open(pair)} bind:value={values[pair]} />
     {/if}
     {#snippet trailing()}
       {#if marked}<Marker canArm disagreement={disagreement(marked, values[marked] ?? '', others)} bind:armed={armed[marked]} />{/if}
@@ -287,7 +291,7 @@
         </div>
       </div>
     {:else if tab === 'lyrics'}
-      <textarea class="field lyrics" placeholder={text('Details_LyricsPlaceholder')} aria-label={text('Details_Lyrics')} bind:value={values.Lyrics}></textarea>
+      <textarea class="field lyrics" disabled={!open('Lyrics')} placeholder={text('Details_LyricsPlaceholder')} aria-label={text('Details_Lyrics')} bind:value={values.Lyrics}></textarea>
     {:else if tab === 'artwork'}
       <div class="art">
         <PictureWell

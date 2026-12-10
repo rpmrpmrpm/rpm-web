@@ -11,7 +11,8 @@
   import { discKeyForTrack } from '../../library/art-key';
   import { NO_SETTINGS, type RecordSettings } from '../../library/favorites';
   import type { Picture, PictureChange, TrackEdit } from '../../library/edit';
-  import { ALBUM_TO_TRACK, genreSuggestions, readField, styleSuggestions, tagField, writeField, type TagSet } from '../../library/tag-fields';
+  import { ALBUM_TO_TRACK, editable, genreSuggestions, readField, styleSuggestions, tagField, writeField, type TagSet } from '../../library/tag-fields';
+  import { isLinked } from '../../api/wire';
   import { text } from '../../strings/loc';
   import CoverFinder from '../import/CoverFinder.svelte';
   import ReleaseLookup from '../import/ReleaseLookup.svelte';
@@ -29,6 +30,9 @@
   let { album, onClose }: { album: CloudAlbum; onClose: () => void } = $props();
 
   const tracks = untrack(() => album.tracks);
+  // A record with a linked track: only the fields of a track's row can be changed, and the rest are shown locked.
+  const linked = tracks.some(isLinked);
+  const open = (key: string) => editable(key, linked);
   const tabs = [TABS.basic, TABS.work, TABS.artwork, TABS.settings];
   let tab = $state('basic');
 
@@ -225,6 +229,7 @@
     const [row] = rows;
     if (!row) return;
     for (const box of boxes) {
+      if (!open(box.key)) continue;
       if (box.disc !== null) {
         const onDisc = rows.find((candidate) => discOf(candidate.tags) === box.disc);
         if (onDisc) values[box.id] = readField(onDisc.tags, box.key);
@@ -266,10 +271,10 @@
   {#if box}
     {@const tag = tagField(box.key)}
     <FormRow {label} top={tag.lines}>
-      <FieldBox {tag} bind:value={values[id]} suggestions={suggestionsFor(box.key)} />
+      <FieldBox {tag} disabled={!open(box.key)} bind:value={values[id]} suggestions={suggestionsFor(box.key)} />
       {#if pair && boxOf(pair)}
         <span class="of">{text('MassEdit_Of')}</span>
-        <FieldBox tag={tagField(pair)} bind:value={values[pair]} />
+        <FieldBox tag={tagField(pair)} disabled={!open(boxOf(pair)!.key)} bind:value={values[pair]} />
       {/if}
       {#snippet trailing()}<Marker disagreement={box.disagreement} />{/snippet}
     </FormRow>
@@ -312,8 +317,8 @@
               {#each discs as number (number)}
                 {@const subtitle = boxOf(`DiscSubtitle@${number}`)}
                 <FormRow label={number > 0 ? text('AlbumEdit_DiscN', number) : text('Details_Disc')}>
-                  <FieldBox tag={tagField('DiscSubtitle')} bind:value={values[`DiscSubtitle@${number}`]} />
-                  <span class="count" title={text('Details_TrackCount')}><FieldBox tag={tagField('TrackCount')} bind:value={values[`TrackCount@${number}`]} /></span>
+                  <FieldBox tag={tagField('DiscSubtitle')} disabled={!open('DiscSubtitle')} bind:value={values[`DiscSubtitle@${number}`]} />
+                  <span class="count" title={text('Details_TrackCount')}><FieldBox tag={tagField('TrackCount')} disabled={!open('TrackCount')} bind:value={values[`TrackCount@${number}`]} /></span>
                   {#snippet trailing()}<Marker disagreement={subtitle?.disagreement ?? null} />{/snippet}
                 </FormRow>
               {/each}

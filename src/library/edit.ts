@@ -7,19 +7,23 @@
 //   A computer that holds the file reads it again when the row says it was rewritten (the push's sidecar
 //   flag), and takes every field it states, an empty one included.
 //
+// A linked track (a file in the person's Dropbox or OneDrive) has neither. Its changes go to its own route,
+// cloud/linked/edits, which takes the fields in LINKED_FIELDS and nothing else.
+//
 // An album's pictures and its mark are stored under keys made from its names, so they are carried across
 // when a rename gives the record a new key.
 
+import type { CloudClient, LinkedEdits } from '../api/cloud';
 import { withoutRpmIds } from '../api/entry-ids';
 import type { Api } from '../api/http';
-import type { CloudTrack } from '../api/wire';
+import { isLinked, type CloudTrack } from '../api/wire';
 import { base64, normalizeMime, type Transfers } from '../import/importer';
 import type { CloudAlbum } from './albums';
 import { coverKeyForTrack, coverSpellings, discKeyForTrack } from './art-key';
 import type { Covers } from './covers';
 import type { Favorites, Mark } from './favorites';
 import type { Sidecars } from './sidecars';
-import { TAG_FIELDS, type TagSet } from './tag-fields';
+import { LINKED_FIELDS, TAG_FIELDS, type TagSet } from './tag-fields';
 
 const MOST_IN_ONE_PUSH = 200;
 const SIDECARS_AT_ONCE = 4;
@@ -119,6 +123,41 @@ export function pushFor(track: CloudTrack, given: TagSet, mark: Mark): PushItem 
   return Object.keys(item).length > 1 ? item : null;
 }
 
+// The row's name on the edits route for each field it takes.
+const LINKED_WIRE: Readonly<Record<string, keyof LinkedEdits>> = {
+  Title: 'title',
+  Artist: 'artist',
+  Album: 'album',
+  AlbumArtist: 'albumArtist',
+  Genre: 'genre',
+  Year: 'year',
+  TrackNumber: 'trackNumber',
+  TrackCount: 'trackCount',
+  DiscNumber: 'discNumber',
+  DiscCount: 'discCount',
+};
+
+const NAMES = new Set(NAME_FIELDS.map(([key]) => key));
+
+// What a linked track sends to the edits route, or null when nothing it takes changed. A field the route
+// does not take is not sent. A name is never emptied, as in a push; any other field emptied is sent as
+// empty, so the edit clears it. The favourite is not here: it has a route of its own.
+export function linkedEditsFor(track: CloudTrack, given: TagSet): LinkedEdits | null {
+  const row = rowTags(track);
+  const edits: Record<string, string | number> = {};
+  for (const key of LINKED_FIELDS) {
+    const value = given[key];
+    if (same(value, row[key])) continue;
+    const wire = LINKED_WIRE[key]!;
+    if (blank(value)) {
+      if (!NAMES.has(key)) edits[wire] = NUMBERS.has(key) ? 0 : '';
+    } else {
+      edits[wire] = typeof value === 'string' ? value.trim() : Number(value);
+    }
+  }
+  return Object.keys(edits).length ? (edits as LinkedEdits) : null;
+}
+
 export interface Picture {
   bytes: Uint8Array;
   mime: string;
@@ -193,16 +232,18 @@ export class CatalogEdits {
     private readonly transfers: Transfers,
     private readonly favorites: Pick<Favorites, 'isAlbumMarked' | 'markAlbum'> & { marks: Pick<Favorites['marks'], 'markOf'> },
     private readonly sidecars: Pick<Sidecars, 'read' | 'write'>,
+    private readonly linked: Pick<CloudClient, 'putLinkedEdits'>,
   ) {}
 
   // The whole set of tags of each track, for a window to show. A sidecar that cannot be read fails the read:
-  // a window that showed the row alone would empty every other field when saved.
+  // a window that showed the row alone would empty every other field when saved. A linked track has no
+  // sidecar, so it is read from its row, and its windows offer only the fields of its row.
   async read(tracks: readonly CloudTrack[]): Promise<TagSet[]> {
     const sets: TagSet[] = new Array(tracks.length);
     await inTurn(
       tracks.map((track, index) => ({ track, index })),
       async ({ track, index }) => {
-        sets[index] = tagsFor(track, await this.sidecars.read(track.rpmId));
+        sets[index] = tagsFor(track, isLinked(track) ? null : await this.sidecars.read(track.rpmId));
       },
     );
     return sets;
@@ -256,7 +297,8 @@ export class CatalogEdits {
   // that holds the file reads the sidecar again when it sees that. A push that went first could be read with
   // the old sidecar still in place, and that computer would then never read the new one.
   async save(edits: readonly TrackEdit[], album: CloudAlbum | null = null, pictures: RecordPictures = {}): Promise<number> {
-    const written = edits.filter(({ before, after }) => changesSidecar(before, after) || pictures.cover !== undefined);
+    const stored = edits.filter(({ track }) => !isLinked(track));
+    const written = stored.filter(({ before, after }) => changesSidecar(before, after) || pictures.cover !== undefined);
     const rewritten = new Set<string>();
     await inTurn(written, async ({ track, before, after }) => {
       const sidecar = await this.sidecars.read(track.rpmId);
@@ -265,7 +307,7 @@ export class CatalogEdits {
       rewritten.add(track.rpmId);
     });
 
-    const items = edits.flatMap(({ track, after }): PushItem[] => {
+    const items = stored.flatMap(({ track, after }): PushItem[] => {
       const item = pushFor(track, after, this.favorites.marks.markOf(track.rpmId));
       if (!rewritten.has(track.rpmId)) return item ? [item] : [];
       return [{ ...(item ?? { rpmId: track.rpmId }), sidecar: true }];
@@ -273,6 +315,17 @@ export class CatalogEdits {
     for (let at = 0; at < items.length; at += MOST_IN_ONE_PUSH) {
       await this.api.call('cloud/catalog/tags', { method: 'POST', body: { items: items.slice(at, at + MOST_IN_ONE_PUSH) } });
     }
+
+    const sentLinked = new Set<string>();
+    await inTurn(
+      edits.filter(({ track }) => isLinked(track)),
+      async ({ track, after }) => {
+        const changes = linkedEditsFor(track, after);
+        if (!changes) return;
+        await this.linked.putLinkedEdits(track.rpmId, changes);
+        sentLinked.add(track.rpmId);
+      },
+    );
 
     const [first] = edits;
     if (first) {
@@ -284,6 +337,6 @@ export class CatalogEdits {
       if (renamed || pictures.cover !== undefined || pictures.disc !== undefined) this.covers.reread();
     }
 
-    return new Set([...items.map((item) => item.rpmId), ...written.map((edit) => edit.track.rpmId)]).size;
+    return new Set([...items.map((item) => item.rpmId), ...written.map((edit) => edit.track.rpmId), ...sentLinked]).size;
   }
 }

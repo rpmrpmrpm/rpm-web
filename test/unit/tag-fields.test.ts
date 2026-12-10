@@ -1,11 +1,23 @@
 import { describe, expect, it } from 'vitest';
 
-import { joinSoloists, performersOf, readField, styleSuggestions, summarise, TAG_FIELDS, vocalistsOf, writeField } from '../../src/library/tag-fields';
+import { editable, joinSoloists, LINKED_FIELDS, performersOf, readField, styleSuggestions, summarise, TAG_FIELDS, vocalistsOf, writeField } from '../../src/library/tag-fields';
 
 describe('the field catalogue', () => {
   it('names each field once', () => {
     const keys = TAG_FIELDS.map((tag) => tag.key);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe('linked tracks', () => {
+  it('only the edit route fields are editable for linked tracks', () => {
+    expect([...LINKED_FIELDS].sort()).toEqual(['Album', 'AlbumArtist', 'Artist', 'DiscCount', 'DiscNumber', 'Genre', 'Title', 'TrackCount', 'TrackNumber', 'Year']);
+    expect(editable('Genre', true)).toBe(true);
+    expect(editable('Conductor', true)).toBe(false);
+    expect(editable('Lyrics', true)).toBe(false);
+    expect(editable('Conductor', false)).toBe(true);
+    // Every field the route takes is a field the windows know.
+    for (const key of LINKED_FIELDS) expect(TAG_FIELDS.some((tag) => tag.key === key)).toBe(true);
   });
 });
 
