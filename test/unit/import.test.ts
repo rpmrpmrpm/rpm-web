@@ -7,7 +7,8 @@ import { bestPreset, parseFilename } from '../../src/import/filename-tags';
 import { answerChallenge, buildSidecar, catalogueTags, classify, Importer, normalizeMime, type Transfers } from '../../src/import/importer';
 import type { ImportMedia } from '../../src/import/media';
 import { relativePath, sanitizeSegment } from '../../src/import/naming';
-import { allImported, ImportQueue } from '../../src/import/queue';
+import { allImported, type ImportRow, ImportQueue } from '../../src/import/queue';
+import { releaseOf, type StoredCopy } from '../../src/library/grouping';
 
 const file = (name: string, size = 10) => new File([new Uint8Array(size)], name);
 
@@ -181,10 +182,15 @@ describe('what goes to the store', () => {
 describe('the upload sequence', () => {
   let calls: string[];
   let sent: { path: string; body: unknown }[];
-  let held: Map<string, string>;
+  let held: Map<string, StoredCopy[]>;
   let answers: Record<string, () => Response>;
 
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+  // A copy the account stores of the test audio, on ABBA's record with the given name.
+  const stored = (rpmId: string, album = 'Arrival', track = 1): StoredCopy => ({ rpmId, release: releaseOf('ABBA', 'ABBA', album), track, disc: 0 });
+  const onArrival = (queue: ImportQueue, rows: readonly ImportRow[], track = 1) =>
+    queue.applyTags(rows, { Artist: 'ABBA', AlbumArtist: 'ABBA', Album: 'Arrival', TrackNumber: track });
 
   const media: ImportMedia = {
     tags: async () => ({ tags: {}, hasArt: false }),
@@ -210,7 +216,7 @@ describe('the upload sequence', () => {
         calls.push(`PUT ${url}`);
       }),
     };
-    return new Importer(api, { ...media, ...overrides }, transfers, { idOf: (sha) => held.get(sha) }, queue, () => 'new-id');
+    return new Importer(api, { ...media, ...overrides }, transfers, { copiesOf: (sha) => held.get(sha) ?? [] }, queue, () => 'new-id');
   }
 
   beforeEach(() => {
@@ -256,9 +262,10 @@ describe('the upload sequence', () => {
   });
 
   it('imports one row the account already holds and returns that id', async () => {
-    held.set('a'.repeat(64), 'known-id');
+    held.set('a'.repeat(64), [stored('known-id')]);
     answers['cloud/verify'] = () => json({ files: [{ rpmId: 'known-id', ok: true }] });
     const { queue, rows } = queueOf('A/1.flac');
+    onArrival(queue, rows);
     expect(await importer(queue).importOne(rows[0]!, 1_262_304_000)).toEqual({ rpmId: 'known-id' });
     expect(rows[0]!.state).toBe('known');
   });
@@ -326,11 +333,11 @@ describe('the upload sequence', () => {
   });
 
   it('still sends a disc picked for a track the account already holds', async () => {
-    held.set('a'.repeat(64), 'known-id');
+    held.set('a'.repeat(64), [stored('known-id')]);
     answers['cloud/verify'] = () => json({ files: [{ rpmId: 'known-id', ok: true }] });
     answers['cloud/art/'] = () => json({ url: 'art' });
     const { queue, rows } = queueOf('A/1.flac');
-    queue.applyTags(rows, { Artist: 'ABBA', Album: 'Arrival' });
+    onArrival(queue, rows);
     queue.setDisc(rows, { bytes: new Uint8Array([1]), mime: 'image/png' });
     await importer(queue).run(rows, 1, () => {});
     expect(rows[0]!.state).toBe('known');
@@ -355,20 +362,60 @@ describe('the upload sequence', () => {
     expect(rows[0]!.state).toBe('done');
   });
 
-  it('does not store audio the account already holds, after checking the store has it', async () => {
-    held.set('a'.repeat(64), 'old-id');
+  it('does not store audio the account already holds on the same record, after checking the store has it', async () => {
+    held.set('a'.repeat(64), [stored('old-id')]);
     answers['cloud/verify'] = () => json({ files: [{ rpmId: 'old-id', ok: true }] });
     const { queue, rows } = queueOf('A/1.flac');
+    onArrival(queue, rows);
     await importer(queue).run(rows, 1, () => {});
     expect(rows[0]).toMatchObject({ state: 'known', note: 'Web_ImportAlreadyThere' });
     expect(calls).not.toContain('POST cloud/upload/init');
   });
 
   it('uploads when the catalogue is out of date and the store no longer has it', async () => {
-    held.set('a'.repeat(64), 'old-id');
+    held.set('a'.repeat(64), [stored('old-id')]);
     answers['cloud/verify'] = () => json({ files: [{ rpmId: 'old-id', ok: false }] });
     const { queue, rows } = queueOf('A/1.flac');
+    onArrival(queue, rows);
     await importer(queue).run(rows, 1, () => {});
+    expect(rows[0]!.state).toBe('done');
+  });
+
+  // One master on an album and again on a compilation has the same canonical audio. Each is a track of its
+  // own, with its own tags; the store keeps the bytes once and asks for proof of possession.
+  it('uploads the same audio on another record as a track of its own', async () => {
+    held.set('a'.repeat(64), [stored('best-of', 'The Best of ABBA', 19)]);
+    const { queue, rows } = queueOf('A/1.flac');
+    onArrival(queue, rows);
+    await importer(queue).run(rows, 1, () => {});
+    expect(calls).not.toContain('POST cloud/verify');
+    expect(sent.find((call) => call.path === 'cloud/upload/init')?.body).toMatchObject({ rpmId: 'new-id' });
+    expect(rows[0]!.state).toBe('done');
+  });
+
+  it('takes the copy on this record when the account holds the audio on two', async () => {
+    held.set('a'.repeat(64), [stored('best-of', 'The Best of ABBA', 19), stored('on-arrival')]);
+    answers['cloud/verify'] = () => json({ files: [{ rpmId: 'on-arrival', ok: true }] });
+    const { queue, rows } = queueOf('A/1.flac');
+    onArrival(queue, rows);
+    expect(await importer(queue).importOne(rows[0]!, 1)).toEqual({ rpmId: 'on-arrival' });
+  });
+
+  it('another track number on a record of the same name is another track', async () => {
+    held.set('a'.repeat(64), [stored('old-id', 'Arrival', 7)]);
+    const { queue, rows } = queueOf('A/1.flac');
+    onArrival(queue, rows, 1);
+    await importer(queue).run(rows, 1, () => {});
+    expect(calls).not.toContain('POST cloud/verify');
+    expect(rows[0]!.state).toBe('done');
+  });
+
+  // No album: nothing shows that the file is on the stored copy's record.
+  it('uploads an untagged file with the same audio as a track of its own', async () => {
+    held.set('a'.repeat(64), [stored('old-id')]);
+    const { queue, rows } = queueOf('A/1.flac');
+    await importer(queue).run(rows, 1, () => {});
+    expect(calls).not.toContain('POST cloud/verify');
     expect(rows[0]!.state).toBe('done');
   });
 
@@ -452,10 +499,10 @@ describe('the upload sequence', () => {
   });
 
   it('reports nothing for audio the account already held', async () => {
-    held.set('a'.repeat(64), 'known-id');
+    held.set('a'.repeat(64), [stored('known-id')]);
     answers['cloud/verify'] = () => json({ files: [{ rpmId: 'known-id', ok: true }] });
     const { queue, rows } = queueOf('A/1.flac');
-    queue.applyTags(rows, { Title: 'Dancing Queen', Artist: 'ABBA' });
+    queue.applyTags(rows, { Title: 'Dancing Queen', Artist: 'ABBA', AlbumArtist: 'ABBA', Album: 'Arrival', TrackNumber: 1 });
     await importer(queue, longPrint).run(rows, 1, () => {});
     expect(reportsSent()).toEqual([]);
   });

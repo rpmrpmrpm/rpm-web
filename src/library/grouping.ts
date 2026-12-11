@@ -68,3 +68,54 @@ export function albumArtistOf(tracks: readonly CloudTrack[], folder: string | nu
 const position = (value: number | undefined) => (value && value > 0 ? value : 0);
 export const discOf = (track: CloudTrack): number => position(track.tags?.discNumber);
 export const trackOf = (track: CloudTrack): number => position(track.tags?.trackNumber);
+
+// The record a track is on, as a key to compare two copies of the same audio: its album artist (the artist
+// when there is none) and its album name without the disc decoration. The path is not used, because two
+// machines may file one record differently. Null when there is no album name, because then nothing shows
+// that two files are on one record. The desktop's CloudAdoption.ReleaseOf.
+export function releaseOf(
+  albumArtist: string | null | undefined,
+  artist: string | null | undefined,
+  album: string | null | undefined,
+): string | null {
+  return blank(album) ? null : albumKey(null, albumArtist, artist, album);
+}
+
+// One copy of a recording that the account stores, with where it sits on its record. 0 is "not known".
+export interface StoredCopy {
+  rpmId: string;
+  release: string | null;
+  track: number;
+  disc: number;
+}
+
+// A stored copy as a catalogue row describes it.
+export const copyOf = (track: CloudTrack): StoredCopy => ({
+  rpmId: track.rpmId,
+  release: releaseOf(track.tags?.albumArtist, track.artist, track.album),
+  track: trackOf(track),
+  disc: discOf(track),
+});
+
+const agrees = (a: number, b: number) => a <= 0 || b <= 0 || a === b;
+
+// Whether two copies of the same audio are one track: the same record, and the same track and disc number
+// where both sides state one. A side with no record is never the same release. The desktop's
+// CloudAdoption.SameRelease.
+export function sameRelease(a: Omit<StoredCopy, 'rpmId'>, b: Omit<StoredCopy, 'rpmId'>): boolean {
+  return a.release !== null && b.release !== null && a.release === b.release && agrees(a.track, b.track) && agrees(a.disc, b.disc);
+}
+
+// The id a track about to be uploaded should take: a stored copy of the same audio on the same record, or null
+// when there is none. One master on an album and on a compilation has the same audio, and each is a track of
+// its own with its own tags. When the track's own id is one of the copies, that id is returned: it is this
+// file's earlier upload. The desktop's CloudAdoption.CopyOfSameRelease.
+export function sameReleaseCopy(
+  copies: readonly StoredCopy[],
+  track: Omit<StoredCopy, 'rpmId'> & { rpmId: string | null },
+): string | null {
+  const own = track.rpmId?.toLowerCase();
+  const mine = own ? copies.find((copy) => copy.rpmId.toLowerCase() === own) : undefined;
+  if (mine) return mine.rpmId;
+  return copies.find((copy) => sameRelease(copy, track))?.rpmId ?? null;
+}

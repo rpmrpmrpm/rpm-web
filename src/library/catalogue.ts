@@ -3,6 +3,7 @@
 import type { CloudClient } from '../api/cloud';
 import type { CloudTrack } from '../api/wire';
 import { groupAlbums, sortAlbums, type AlbumOrdering, type CloudAlbum } from './albums';
+import { copyOf, type StoredCopy } from './grouping';
 import type { CatalogueStore } from './store';
 
 // The listing has no changed-since and is the largest per-user cost, so it is read when the app opens,
@@ -130,9 +131,9 @@ export class Catalogue {
     }
   }
 
-  // The id this account stores this audio under, if any.
-  idOf(sha256: string): string | undefined {
-    return this.tracks.find((track) => track.sha256 === sha256)?.rpmId;
+  // Every copy this account stores of this audio, with the record each is on. Empty when it holds none.
+  copiesOf(sha256: string): StoredCopy[] {
+    return this.tracks.filter((track) => track.sha256 === sha256).map(copyOf);
   }
 
   focused() {

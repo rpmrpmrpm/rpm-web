@@ -179,7 +179,7 @@ describe('the explicit look-up after an import', () => {
     for (const row of rows) row.state = 'ready';
 
     let id = 0;
-    const importer = new Importer(api, media, transfers, { idOf: () => undefined }, queue, () => `id-${++id}`, catalogue);
+    const importer = new Importer(api, media, transfers, { copiesOf: () => [] }, queue, () => `id-${++id}`, catalogue);
     importer.explicitPause = async () => {};
     await importer.run(rows, 1, () => {});
     expect(await importer.flagging).toBe(1);

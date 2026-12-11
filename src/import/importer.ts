@@ -7,6 +7,7 @@ import { ApiError, type Api } from '../api/http';
 import type { CloudQuota } from '../api/wire';
 import { readQuota } from '../api/wire';
 import { coverKeyForTrack, discKeyForTrack } from '../library/art-key';
+import { releaseOf, sameReleaseCopy, type StoredCopy } from '../library/grouping';
 import type { Catalogue, Imported } from './explicit-fill';
 import { askFor, askStore, byRecord, findRelease, flagsBySong, flagsFor, wants } from './explicit-fill';
 import type { ImportMedia } from './media';
@@ -164,8 +165,8 @@ export function catalogueTags(row: ImportRow) {
 export const normalizeMime = (mime: string): string => (mime === 'image/png' || mime === 'image/webp' ? mime : 'image/jpeg');
 
 export interface Holdings {
-  // The id the account already stores this audio under, if any.
-  idOf(sha256: string): string | undefined;
+  // Every copy the account stores of this audio, with the record each is on. Empty when it holds none.
+  copiesOf(sha256: string): readonly StoredCopy[];
 }
 
 export class Importer {
@@ -351,9 +352,16 @@ export class Importer {
       throw new QuotaFull();
     }
 
-    // The account may already hold this audio, from a desktop or an earlier run. Storing it again would
-    // show the song twice on every screen and charge for it twice.
-    const known = this.holdings.idOf(sha256);
+    // The account may already hold this track, from a desktop or an earlier run. Storing it again would
+    // show the song twice on every screen and charge for it twice. The same audio on another record (an
+    // album track and the same master on a compilation) is another track: it is uploaded as itself, and
+    // the store keeps the bytes once and asks for proof of possession instead.
+    const known = sameReleaseCopy(this.holdings.copiesOf(sha256), {
+      rpmId: row.tags.RpmId ?? null,
+      release: releaseOf(row.tags.AlbumArtist, row.tags.Artist, row.tags.Album),
+      track: row.tags.TrackNumber ?? 0,
+      disc: row.tags.DiscNumber ?? 0,
+    });
     if (known) {
       const verdict = await this.post<{ files: { rpmId: string; ok: boolean }[] }>('cloud/verify', { rpmIds: [known] });
       if (verdict.files.some((file) => file.rpmId === known && file.ok)) {
