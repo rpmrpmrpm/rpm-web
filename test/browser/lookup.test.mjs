@@ -52,7 +52,7 @@ async function open(viewport = { width: 1440, height: 900 }, library = []) {
   await page.route(`${site}/accounts/**`, (route) => {
     const path = new URL(route.request().url()).pathname.replace('/accounts/', '');
     if (path === 'auth/refresh') return answer(route, 200, { accessToken: 'token', expiresIn: 3600 });
-    if (path === 'auth/me') return answer(route, 200, { userId: 'user', email: 'a@b.c', displayName: 'A', grSupporter: true, grTester: true });
+    if (path === 'auth/me') return answer(route, 200, { userId: 'user', email: 'a@b.c', displayName: 'A', grSupporter: true, grTester: true, grStorageStop: 'free' });
     return answer(route, 404);
   });
   await page.route(`${site}/signed/**`, (route) => route.fulfill({ status: 200, contentType: 'image/png', body: PNG }));

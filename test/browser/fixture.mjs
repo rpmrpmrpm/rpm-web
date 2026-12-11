@@ -99,7 +99,7 @@ export async function serve(page, site, files = FILES) {
   await page.route(`${site}/accounts/**`, (route) => {
     const path = new URL(route.request().url()).pathname.replace('/accounts/', '');
     if (path === 'auth/refresh') return answer(route, 200, { accessToken: 'token', expiresIn: 3600 });
-    if (path === 'auth/me') return answer(route, 200, { userId: 'screens', email: 'a@b.c', displayName: 'A', grSupporter: true, grTester: true });
+    if (path === 'auth/me') return answer(route, 200, { userId: 'screens', email: 'a@b.c', displayName: 'A', grSupporter: true, grTester: true, grStorageStop: 'free' });
     return answer(route, 404);
   });
   await page.route('https://cover.test/**', (route) => {

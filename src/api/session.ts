@@ -2,6 +2,7 @@
 // token is held in memory only, so a script injected into the page has nothing to take away.
 
 import { ApiError, type TokenSource } from './http';
+import { type PaidStop, readChange, readStop, type StopChange, type StorageStop } from './stops';
 
 export interface User {
   userId: string;
@@ -11,6 +12,10 @@ export interface User {
   // Unix seconds. 0 when there is no end date to show.
   supporterUntil: number;
   tester: boolean;
+  // The storage stop paid for now. A tester who does not pay is free here.
+  storageStop: StorageStop;
+  // The store that pays, when the App Store or Google Play pays. Its subscription is changed there.
+  store: 'apple' | 'google' | null;
 }
 
 // How a link of Dropbox or OneDrive ended. other-account: another account of the provider is linked, and
@@ -206,6 +211,8 @@ export class Session implements TokenSource {
       supporter: me.grSupporter === true,
       supporterUntil: me.grSupporterUntil ?? 0,
       tester: me.grTester === true,
+      storageStop: readStop(me.grStorageStop),
+      store: me.grSupporterStore === 'apple' || me.grSupporterStore === 'google' ? me.grSupporterStore : null,
     };
   }
 
@@ -248,10 +255,10 @@ export class Session implements TokenSource {
     return this.signUpStep('auth/resend-code', { email: email.trim() });
   }
 
-  // Sends the browser to pay for supporting rpm: a Stripe checkout, or the Stripe portal for an account
+  // Sends the browser to pay for a storage stop: a Stripe checkout, or the Stripe portal for an account
   // that already pays. False when no address could be had; the page then stays where it is.
-  async becomeSupporter(): Promise<boolean> {
-    const url = await this.paymentPage('supporter/checkout');
+  async becomeSupporter(stop: PaidStop): Promise<boolean> {
+    const url = await this.paymentPage('supporter/checkout', { stop });
     if (url === 'none' || url === 'failed') return false;
     this.environment.go(url);
     return true;
@@ -261,17 +268,40 @@ export class Session implements TokenSource {
   // account that has never paid through Stripe, which is an answer and not a failure. 'apple' and 'google'
   // are an account that pays through the App Store or Google Play, where the subscription is managed.
   async manageSubscription(): Promise<'opened' | 'none' | 'apple' | 'google' | 'failed'> {
-    const url = await this.paymentPage('supporter/manage');
+    const url = await this.paymentPage('supporter/manage', {});
     if (url === 'none' || url === 'apple' || url === 'google' || url === 'failed') return url;
     this.environment.go(url);
     return 'opened';
   }
 
-  private async paymentPage(path: string): Promise<string | 'none' | 'apple' | 'google' | 'failed'> {
+  // Moves the account's Stripe subscription to another paid stop, without leaving the app. A move up is paid
+  // now. After a change the account is read again, so the stop shown is the service's. A failed read keeps
+  // the account as it was: the change is made, and the next read shows it.
+  async changeStop(stop: PaidStop): Promise<StopChange> {
+    let change: StopChange;
+    try {
+      const token = await this.accessToken();
+      if (!token) return { kind: 'failed' };
+      change = await readChange(await this.post('supporter/change', { stop }, { Authorization: `Bearer ${token}` }));
+    } catch {
+      return { kind: 'failed' };
+    }
+    if (change.kind === 'up' || change.kind === 'down') {
+      try {
+        await this.loadUser();
+        this.set('signed-in');
+      } catch {
+        // The account as read before stays.
+      }
+    }
+    return change;
+  }
+
+  private async paymentPage(path: string, body: unknown): Promise<string | 'none' | 'apple' | 'google' | 'failed'> {
     try {
       const token = await this.accessToken();
       if (!token) return 'failed';
-      const response = await this.post(path, {}, { Authorization: `Bearer ${token}` });
+      const response = await this.post(path, body, { Authorization: `Bearer ${token}` });
       // A 404 is no Stripe payments; it names the store when a store subscription pays.
       if (response.status === 404) {
         const store = await response.json().then((body) => body?.store, () => undefined);

@@ -66,8 +66,9 @@ export const room = $state({
 });
 
 // A page of Settings asked for from outside it: the cloud page, when a link of Dropbox or OneDrive came
-// back to this tab. Shell opens Settings, and Settings starts at the page and clears it.
-export const settingsAsked = $state({ page: null as 'cloud' | null });
+// back to this tab, or the profile page, for its plan card. Shell opens Settings, and Settings goes to the
+// page and clears it.
+export const settingsAsked = $state({ page: null as 'cloud' | 'profile' | null });
 
 export const library = $state({
   albums: [] as CloudAlbum[],

@@ -5,7 +5,7 @@ import { pollHash, Session, type SocialReturn } from '../../src/api/session';
 const json = (status: number, body: unknown = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-const me = { userId: 'u1', email: 'a@b.c', displayName: 'A', grSupporter: false, grTester: true };
+const me = { userId: 'u1', email: 'a@b.c', displayName: 'A', grSupporter: false, grTester: true, grStorageStop: 'free' };
 
 function make(
   routes: (path: string, init?: RequestInit) => Response | Promise<Response>,
@@ -334,17 +334,25 @@ describe('paying for supporting rpm', () => {
   it('asks for a checkout with the account\'s token and goes there', async () => {
     const { session, fetcher, go } = make(paying(json(200, { url: 'https://checkout.stripe.com/c/pay/cs_1', alreadyPaying: false })));
     await session.restore();
-    expect(await session.becomeSupporter()).toBe(true);
+    expect(await session.becomeSupporter('unlimited')).toBe(true);
     const call = fetcher.mock.calls.find(([url]) => String(url).endsWith('supporter/checkout'));
     expect(call?.[1]?.method).toBe('POST');
     expect((call?.[1]?.headers as Record<string, string>).Authorization).toBe('Bearer token');
     expect(go).toHaveBeenCalledWith('https://checkout.stripe.com/c/pay/cs_1');
   });
 
+  it('asks for the checkout of the stop chosen', async () => {
+    const { session, fetcher } = make(paying(json(200, { url: 'https://checkout.stripe.com/c/pay/cs_1', alreadyPaying: false })));
+    await session.restore();
+    expect(await session.becomeSupporter('gb100')).toBe(true);
+    const call = fetcher.mock.calls.find(([url]) => String(url).endsWith('supporter/checkout'));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ stop: 'gb100' });
+  });
+
   it('stays on the page when no checkout could be had', async () => {
     const { session, go } = make(paying(json(503)));
     await session.restore();
-    expect(await session.becomeSupporter()).toBe(false);
+    expect(await session.becomeSupporter('unlimited')).toBe(false);
     expect(go).not.toHaveBeenCalled();
   });
 
@@ -386,5 +394,81 @@ describe('paying for supporting rpm', () => {
     await session.restore();
     expect(await session.manageSubscription()).toBe('failed');
     expect(go).not.toHaveBeenCalled();
+  });
+});
+
+describe('the storage stop', () => {
+  it('reads the stop paid for and the store that pays', async () => {
+    const { session } = make((path) => (path === 'auth/me' ? json(200, { ...me, grStorageStop: 'gb250', grSupporterStore: 'apple' }) : signedIn(path)));
+    await session.restore();
+    expect(session.user).toMatchObject({ storageStop: 'gb250', store: 'apple' });
+  });
+
+  it('has no store when Stripe pays or nothing pays', async () => {
+    const { session } = make(signedIn);
+    await session.restore();
+    expect(session.user).toMatchObject({ storageStop: 'free', store: null });
+  });
+
+  it('does not show an account as free when its stop is not known', async () => {
+    const { session } = make((path) => (path === 'auth/me' ? json(200, { ...me, grStorageStop: 'gb500' }) : signedIn(path)));
+    await session.restore();
+    expect(session.state).toBe('unreachable');
+    expect(session.user).toBeNull();
+  });
+
+  const changing = (answer: () => Response, stopAfter: { value: string }) => (path: string) => {
+    if (path === 'supporter/change') return answer();
+    if (path === 'auth/me') return json(200, { ...me, grSupporter: true, grStorageStop: stopAfter.value });
+    return signedIn(path);
+  };
+
+  it('moves up with the account\'s token and reads the account again', async () => {
+    const stop = { value: 'gb100' };
+    const { session, fetcher } = make(
+      changing(() => {
+        stop.value = 'gb250';
+        return json(200, { stop: 'gb250', up: true, keepsUntil: 1_800_000_000 });
+      }, stop),
+    );
+    await session.restore();
+    const told = vi.fn();
+    session.onChange(told);
+    expect(await session.changeStop('gb250')).toEqual({ kind: 'up', stop: 'gb250' });
+    const call = fetcher.mock.calls.find(([url]) => String(url).endsWith('supporter/change'));
+    expect(call?.[1]?.method).toBe('POST');
+    expect((call?.[1]?.headers as Record<string, string>).Authorization).toBe('Bearer token');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ stop: 'gb250' });
+    expect(session.user?.storageStop).toBe('gb250');
+    expect(told).toHaveBeenCalled();
+  });
+
+  it('says when the card was declined', async () => {
+    const { session } = make(changing(() => json(402), { value: 'gb100' }));
+    await session.restore();
+    expect(await session.changeStop('unlimited')).toEqual({ kind: 'declined' });
+    expect(session.user?.storageStop).toBe('gb100');
+  });
+
+  it('is a failure when the service cannot be reached', async () => {
+    const { session } = make((path) => {
+      if (path === 'supporter/change') throw new TypeError('offline');
+      return signedIn(path);
+    });
+    await session.restore();
+    expect(await session.changeStop('gb250')).toEqual({ kind: 'failed' });
+  });
+
+  it('keeps the change when the account cannot be read again afterwards', async () => {
+    let reads = 0;
+    const { session } = make((path) => {
+      if (path === 'supporter/change') return json(200, { stop: 'gb100', up: false, keepsUntil: 1_800_000_000 });
+      if (path === 'auth/me') return ++reads === 1 ? json(200, { ...me, grStorageStop: 'unlimited' }) : json(503);
+      return signedIn(path);
+    });
+    await session.restore();
+    expect(await session.changeStop('gb100')).toEqual({ kind: 'down', stop: 'gb100', keepsUntil: 1_800_000_000 });
+    expect(session.state).toBe('signed-in');
+    expect(session.user?.storageStop).toBe('unlimited');
   });
 });

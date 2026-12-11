@@ -33,7 +33,7 @@ async function open(path, { signedIn = false, tester = false, viewport = { width
       account.signedIn = true;
       return answer(route, 200, { accessToken: 'token', expiresIn: 3600 });
     }
-    if (path === 'auth/me') return answer(route, 200, { userId: 'new-user', email: 'a@b.c', displayName: 'A', grSupporter: account.tester, grTester: account.tester });
+    if (path === 'auth/me') return answer(route, 200, { userId: 'new-user', email: 'a@b.c', displayName: 'A', grSupporter: account.tester, grTester: account.tester, grStorageStop: 'free' });
     return answer(route, 404);
   });
   await page.route(`http://localhost:${port}/api/**`, (route) => answer(route, 200, { files: [], art: {}, nextCursor: null }));

@@ -133,7 +133,7 @@
       <div class="pitch">
         <i class="icon">{icons.heart}</i>
         <span>{text('Recognize_SupportPitch')}</span>
-        <BecomeSupporter kind="tool" />
+        <BecomeSupporter kind="link" />
       </div>
     {/if}
   {/snippet}

@@ -296,7 +296,7 @@
               <div class="card pitch">
                 <h2>{text('Wizard_SupportTitle')}</h2>
                 <p>{text('Wizard_SupportPitch')}</p>
-                <BecomeSupporter kind="glass-button" />
+                <BecomeSupporter kind="slider" />
               </div>
             {/if}
           {/if}

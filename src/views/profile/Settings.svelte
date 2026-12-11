@@ -2,11 +2,12 @@
   // Settings, as the desktop's window has them: a rail beside a page. Only the pages the web app has are on
   // the rail. On a phone the same pages stand under the Account tab.
   import { byteSize } from '../../library/bytes';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy } from 'svelte';
 
   import type { Person } from '../../api/community';
   import { avatarBytes, type NameOutcome, type Profile } from '../../api/profile';
   import type { DiscogsStatus } from '../../api/session';
+  import { manageNote, stopName } from '../../api/stops';
   import type { CloudQuota } from '../../api/wire';
   import { cloud, community, presence, profiles, session, streamQuality } from '../../app';
   import { offerFor, ORIGINAL, settles } from '../../audio/ladder';
@@ -20,6 +21,7 @@
   import BecomeSupporter from './BecomeSupporter.svelte';
   import LinkedCard from './LinkedCard.svelte';
   import SupporterBadge from './SupporterBadge.svelte';
+  import SupporterStops from './SupporterStops.svelte';
 
   type Page = 'profile' | 'display' | 'sound' | 'cloud' | 'catalog';
 
@@ -31,14 +33,29 @@
     ['catalog', icons.book, 'Settings_Catalog'],
   ];
 
-  // Settings starts at a page asked for from outside it, and clears the ask once open.
+  // Settings goes to a page asked for from outside it, also when it is already open, and clears the ask.
   let page = $state<Page>(settingsAsked.page ?? 'profile');
-  onMount(() => (settingsAsked.page = null));
+  $effect(() => {
+    if (!settingsAsked.page) return;
+    page = settingsAsked.page;
+    settingsAsked.page = null;
+  });
   let quota = $state<CloudQuota | null>(null);
   let quotaFailed = $state(false);
 
   const user = session.user;
   const supporter = user?.supporter === true;
+
+  // The storage stop paid for now. It changes when a supporter moves to another stop on the slider, and the
+  // cloud storage is read again then.
+  let stop = $state(session.user?.storageStop ?? 'free');
+  $effect(() =>
+    session.onChange(() => {
+      stop = session.user?.storageStop ?? 'free';
+      readQuota();
+    }),
+  );
+  const ownStop = $derived(stop === 'gb100' || stop === 'gb250' ? text(stopName(stop)) : null);
 
   // The streaming quality, as the phones offer it: the original and the ladder below it for a supporter or tester,
   // the one rate a free account is served, shown greyed out with its reason beside it.
@@ -162,10 +179,16 @@
     if (file && !(await backdrop.pickOwn(file))) backdropNote = text('Profile_PictureFailed');
   }
 
-  cloud
-    .quota()
-    .then((answer) => (quota = answer))
-    .catch(() => (quotaFailed = true));
+  function readQuota() {
+    cloud
+      .quota()
+      .then((answer) => {
+        quota = answer;
+        quotaFailed = false;
+      })
+      .catch(() => (quotaFailed = true));
+  }
+  readQuota();
 
   let discogs = $state<DiscogsStatus | null>(null);
   const readDiscogs = () => session.discogsStatus().then((status) => (discogs = status));
@@ -179,18 +202,12 @@
   // The Stripe portal opens in this tab. Only a failure, an account with no subscription, or a subscription
   // managed in a store is said here.
   let managing = $state(false);
-  let manageNote = $state<
-    '' | 'Supporter_NoSubscription' | 'Supporter_ManageInAppStore' | 'Supporter_ManageInGooglePlay' | 'Supporter_CheckoutFailed'
-  >('');
+  let managed = $state<ReturnType<typeof manageNote>>('');
 
   async function manage() {
     managing = true;
-    manageNote = '';
-    const outcome = await session.manageSubscription();
-    if (outcome === 'none') manageNote = 'Supporter_NoSubscription';
-    else if (outcome === 'apple') manageNote = 'Supporter_ManageInAppStore';
-    else if (outcome === 'google') manageNote = 'Supporter_ManageInGooglePlay';
-    else if (outcome === 'failed') manageNote = 'Supporter_CheckoutFailed';
+    managed = '';
+    managed = manageNote(await session.manageSubscription());
     managing = false;
   }
 
@@ -231,7 +248,16 @@
     return text(key, human(quota.usedBytes), human(quota.quotaBytes));
   });
   const nearlyFull = $derived(!!quota && !quota.unlimited && quota.quotaBytes > 0 && quota.usedBytes < quota.quotaBytes && quota.quotaBytes - quota.usedBytes < ALMOST_FULL);
-  const standing = user?.tester ? 'Cloud_SupporterTester' : user?.supporter ? 'Cloud_SupporterYes' : 'Cloud_SupporterFree';
+  // The stop paid for comes first, as on the service: a tester who pays has the stop paid for.
+  const standing = $derived(
+    ownStop
+      ? text('Cloud_SupporterYesStop', ownStop)
+      : stop === 'unlimited'
+        ? text('Cloud_SupporterYes')
+        : user?.tester
+          ? text('Cloud_SupporterTester')
+          : text('Cloud_SupporterFree'),
+  );
 </script>
 
 <div class="settings">
@@ -311,22 +337,27 @@
 
       <section class="card">
         <h4><i class="icon">{icons.heart}</i>{text('Rpm_Profile_Plan')}</h4>
-        {#if user?.tester}
-          <p class="plan">{text('Rpm_Profile_PlanTester')}</p>
-          <p class="dim">{text('Rpm_Profile_PlanTesterDetail')}</p>
-          <p class="dim thanks">{text('Rpm_Profile_PlanTesterThanks')}</p>
-          <div class="row"><BecomeSupporter kind="glass-button" /></div>
-        {:else if supporter}
+        {#if user?.store}
           <SupporterBadge />
           <p class="dim">{text('Rpm_Profile_PlanSupporterDetail')}</p>
           <p class="dim thanks">{text('Rpm_Profile_PlanSupporterThanks')}</p>
           <div class="row"><button class="glass-button" type="button" disabled={managing} onclick={manage}>{text('Supporter_Manage')}</button></div>
-          {#if manageNote}<p class="dim" role="status">{text(manageNote)}</p>{/if}
+          {#if managed}<p class="dim" role="status">{text(managed)}</p>{/if}
+        {:else if stop !== 'free'}
+          <SupporterBadge />
+          <p class="dim">{ownStop ? text('Rpm_Profile_PlanSupporterDetailStop', ownStop) : text('Rpm_Profile_PlanSupporterDetail')}</p>
+          <p class="dim thanks">{text('Rpm_Profile_PlanSupporterThanks')}</p>
+          <SupporterStops />
+        {:else if user?.tester}
+          <p class="plan">{text('Rpm_Profile_PlanTester')}</p>
+          <p class="dim">{text('Rpm_Profile_PlanTesterDetail')}</p>
+          <p class="dim thanks">{text('Rpm_Profile_PlanTesterThanks')}</p>
+          <BecomeSupporter kind="slider" />
         {:else}
           <p class="plan">{text('Rpm_Profile_PlanFree')}</p>
           <p class="dim">{text('Rpm_Profile_PlanFreeDetail')}</p>
           <p class="dim thanks">{text('Rpm_Profile_PlanFreeAppeal')}</p>
-          <div class="row"><BecomeSupporter kind="glass-button" /></div>
+          <BecomeSupporter kind="slider" />
         {/if}
       </section>
 
@@ -380,7 +411,7 @@
         </label>
         {#if offer.capped}
           <p class="dim">{text('Rpm_Profile_QualityCapped')}</p>
-          <div class="row"><BecomeSupporter kind="glass-button" /></div>
+          <BecomeSupporter kind="slider" />
         {/if}
         <p class="dim">{text('Web_QualityDetail')}</p>
       </section>
@@ -400,10 +431,12 @@
         <div class="rule"></div>
         <div class="standing">
           {#if supporter && !user?.tester}<SupporterBadge />{/if}
-          <p class="dim">{text(standing)}</p>
+          <p class="dim">{standing}</p>
         </div>
         {#if !supporter}
-          <div class="row"><BecomeSupporter kind="glass-button" /></div>
+          <BecomeSupporter kind="slider" />
+        {:else if ownStop && !user?.store}
+          <SupporterStops />
         {/if}
       </section>
       <LinkedCard />
