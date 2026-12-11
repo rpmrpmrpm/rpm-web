@@ -16,7 +16,7 @@ import {
   type CloudTrack,
   type DriveFolder,
   type LinkedFolder,
-  type LinkedSourceEntry,
+  type LinkedList,
 } from './wire';
 
 const PAGE_SIZE = 2000;
@@ -102,7 +102,7 @@ export class CloudClient {
 
   // The person's linked storage accounts and what rpm holds from each. Throws when the list cannot be read:
   // the card then says so, and never says "not linked".
-  linked(): Promise<LinkedSourceEntry[]> {
+  linked(): Promise<LinkedList> {
     return this.api.json('cloud/linked', readLinked);
   }
 

@@ -190,12 +190,24 @@ const readDriveFolder = (raw: unknown): DriveFolder => {
   return { id: text(folder.id) ?? '', path: text(folder.path) ?? '', name: text(folder.name) ?? '' };
 };
 
+// Whether the person may link storage and use the linked storage settings, as the server decides. unknown:
+// the server could not ask, or said a word this app does not know.
+export type LinkAccess = 'allowed' | 'refused' | 'unknown';
+
+// GET cloud/linked: the linked storage accounts, and whether the person may link.
+export interface LinkedList {
+  sources: LinkedSourceEntry[];
+  access: LinkAccess;
+}
+
+const readAccess = (raw: unknown): LinkAccess => (raw === 'allowed' || raw === 'refused' ? raw : 'unknown');
+
 // The linked storage accounts. An answer without the list says nothing about what is linked, so it is an
 // error and never an empty list.
-export function readLinked(raw: unknown): LinkedSourceEntry[] {
+export function readLinked(raw: unknown): LinkedList {
   const answer = record(raw, 'The linked storage list');
   if (!Array.isArray(answer.sources)) throw new ApiError(200, 'The linked storage list has no sources.');
-  return answer.sources.map((item) => {
+  const sources = answer.sources.map((item) => {
     const source = record(item, 'A linked storage account');
     return {
       provider: text(source.provider) ?? '',
@@ -210,6 +222,7 @@ export function readLinked(raw: unknown): LinkedSourceEntry[] {
       lastScanResult: text(source.lastScanResult),
     };
   });
+  return { sources, access: readAccess(answer.access) };
 }
 
 // The folders of a folder list answer. An answer without the list is an error, never "no folders".

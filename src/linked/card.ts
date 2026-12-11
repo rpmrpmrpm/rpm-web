@@ -2,7 +2,7 @@
 // without the page. They are the same as the desktop's card.
 
 import type { FinishOutcome } from '../api/session';
-import type { LinkedSourceEntry } from '../api/wire';
+import type { LinkAccess, LinkedSourceEntry } from '../api/wire';
 import { providerName } from '../library/linked';
 import { text } from '../strings/loc';
 
@@ -51,6 +51,18 @@ export function entryFor(sources: readonly LinkedSourceEntry[], provider: string
 }
 
 const nothing = { canLink: false, canSignIn: false, canChooseFolders: false, canUnlink: false, canRetry: false };
+
+// The rows to draw, in order. An account that may link, or whose access is unknown, gets every provider. An
+// account that may not link gets only the providers it has linked, with only Unlink, so it can still take
+// rpm's access away. No rows means the card is not shown.
+export function rowsFor(sources: readonly LinkedSourceEntry[], access: LinkAccess): LinkedRow[] {
+  if (access !== 'refused') return PROVIDERS.map((provider) => cardFor(entryFor(sources, provider), provider));
+  return PROVIDERS.flatMap((provider) => {
+    const entry = entryFor(sources, provider);
+    if (entry?.state !== 'linked' && entry?.state !== 'needs-signin') return [];
+    return [{ ...cardFor(entry, provider), canLink: false, canSignIn: false, canChooseFolders: false, canRetry: false }];
+  });
+}
 
 export function cardFor(entry: LinkedSourceEntry | null, provider: string): LinkedRow {
   const name = providerName(provider);

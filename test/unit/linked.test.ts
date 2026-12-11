@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../../src/api/http';
 import { CloudClient } from '../../src/api/cloud';
 import type { FinishOutcome } from '../../src/api/session';
-import { readLinked, type DriveFolder, type LinkedSourceEntry } from '../../src/api/wire';
-import { cardFor, entryFor, linkFailure, PROVIDERS, replacePrompt, unlinkPrompt, type Sentence } from '../../src/linked/card';
+import { readLinked, type DriveFolder, type LinkAccess, type LinkedList, type LinkedSourceEntry } from '../../src/api/wire';
+import { cardFor, entryFor, linkFailure, PROVIDERS, replacePrompt, rowsFor, unlinkPrompt, type Sentence } from '../../src/linked/card';
 import { FolderChoice, flatten, MAX_FOLDERS, question, saveFolders, shortlist } from '../../src/linked/folders';
 import { announce, answerReturns, readReturn, type LinkReturn } from '../../src/linked/hand-back';
 import { LinkedStorage, type LinkedServices, type Tab } from '../../src/linked/linking.svelte';
@@ -83,6 +83,30 @@ describe('handing the return to the tab that started the link', () => {
 describe('the card', () => {
   it('lists Dropbox, OneDrive, then Google Drive', () => {
     expect(PROVIDERS).toEqual(['dropbox', 'onedrive', 'googledrive']);
+  });
+
+  it('rowsFor lists every provider for an allowed account', () => {
+    const rows = rowsFor([entry()], 'allowed');
+    expect(rows.map((row) => row.provider)).toEqual(['dropbox', 'onedrive', 'googledrive']);
+    expect(rows[0]).toEqual(cardFor(entry(), 'dropbox'));
+    expect(rows[1]).toEqual(cardFor(null, 'onedrive'));
+  });
+
+  it('rowsFor lists every provider for an unknown answer', () => {
+    expect(rowsFor([], 'unknown').map((row) => row.provider)).toEqual(['dropbox', 'onedrive', 'googledrive']);
+  });
+
+  it.each(['linked', 'needs-signin'])('rowsFor lists only providers with an account, with only unlink, for a refused account (%s)', (state) => {
+    const rows = rowsFor([entry({ state })], 'refused');
+    expect(rows.map((row) => row.provider)).toEqual(['dropbox']);
+    expect(rows[0]?.status).toEqual(say('Linked_LinkedAs', 'Ann'));
+    const row = rows[0]!;
+    expect([row.canLink, row.canSignIn, row.canChooseFolders, row.canUnlink, row.canRetry]).toEqual([false, false, false, true, false]);
+  });
+
+  it('rowsFor lists nothing for a refused account with nothing linked', () => {
+    expect(rowsFor([], 'refused')).toEqual([]);
+    expect(rowsFor([entry({ state: 'removing' })], 'refused')).toEqual([]);
   });
 
   it('shows Link when not linked', () => {
@@ -324,11 +348,20 @@ describe('the linked storage routes', () => {
   it('an answer without the list is an error, not an empty list', () => {
     expect(() => readLinked({})).toThrow();
     expect(() => readLinked({ sources: null })).toThrow();
-    expect(readLinked({ sources: [] })).toEqual([]);
+    expect(readLinked({ sources: [] })).toEqual({ sources: [], access: 'unknown' });
+  });
+
+  it('readLinked reads access and treats a missing or unknown one as unknown', () => {
+    expect(readLinked({ sources: [], access: 'allowed' }).access).toBe('allowed');
+    expect(readLinked({ sources: [], access: 'refused' }).access).toBe('refused');
+    expect(readLinked({ sources: [], access: 'unknown' }).access).toBe('unknown');
+    expect(readLinked({ sources: [], access: 'later' }).access).toBe('unknown');
+    expect(readLinked({ sources: [], access: true }).access).toBe('unknown');
+    expect(readLinked({ sources: [] }).access).toBe('unknown');
   });
 
   it('reads an entry, and an unknown field as empty', () => {
-    expect(readLinked({ sources: [{ provider: 'dropbox', state: 'linked', folders: [{ id: 'id:1', path: '/Music' }], trackCount: 3 }] })).toEqual([
+    expect(readLinked({ sources: [{ provider: 'dropbox', state: 'linked', folders: [{ id: 'id:1', path: '/Music' }], trackCount: 3 }] }).sources).toEqual([
       entry({ accountName: null, trackCount: 3 }),
     ]);
   });
@@ -337,16 +370,16 @@ describe('the linked storage routes', () => {
 describe('linking from the card', () => {
   const back = (state: string, provider = 'dropbox'): LinkReturn => ({ provider, state, code: `code-${state}` });
 
-  function make(options: { lists?: (LinkedSourceEntry[] | Error)[]; finishes?: FinishOutcome[]; tab?: boolean; start?: string | null } = {}) {
+  function make(options: { lists?: (LinkedSourceEntry[] | Error)[]; access?: LinkAccess; finishes?: FinishOutcome[]; tab?: boolean; start?: string | null } = {}) {
     const lists = [...(options.lists ?? [[]])];
     const finishes = [...(options.finishes ?? [{ kind: 'linked' }])];
     const tab = { location: { href: '' }, close: vi.fn<() => void>() };
     const services = {
       signedIn: (): boolean => true,
-      list: vi.fn(async (): Promise<LinkedSourceEntry[]> => {
+      list: vi.fn(async (): Promise<LinkedList> => {
         const next = lists.length > 1 ? lists.shift()! : lists[0]!;
         if (next instanceof Error) throw next;
-        return next;
+        return { sources: next, access: options.access ?? 'allowed' };
       }),
       unlink: vi.fn(async () => {}),
       start: vi.fn(async () => (options.start === undefined ? 'https://www.dropbox.com/oauth2/authorize' : options.start)),
@@ -367,6 +400,31 @@ describe('linking from the card', () => {
     expect(card.rows).toEqual([]);
   });
 
+  it('the card is visible when the list failed or has rows, and hidden while loading, signed out, or with no rows', async () => {
+    const failed = make({ lists: [new Error('offline')] });
+    expect(failed.card.visible).toBe(false);
+    await failed.card.load();
+    expect(failed.card.visible).toBe(true);
+
+    const allowed = make({ lists: [[]], access: 'allowed' });
+    await allowed.card.load();
+    expect(allowed.card.visible).toBe(true);
+
+    const refused = make({ lists: [[]], access: 'refused' });
+    await refused.card.load();
+    expect(refused.card.visible).toBe(false);
+
+    const refusedWithLink = make({ lists: [[entry()]], access: 'refused' });
+    await refusedWithLink.card.load();
+    expect(refusedWithLink.card.visible).toBe(true);
+    expect(refusedWithLink.card.rows.map((row) => row.provider)).toEqual(['dropbox']);
+
+    const signedOut = make();
+    signedOut.services.signedIn = () => false;
+    await signedOut.card.load();
+    expect(signedOut.card.visible).toBe(false);
+  });
+
   it('shows a row for each provider once the list is read', async () => {
     const { card } = make({ lists: [[entry()]] });
     await card.load();
@@ -385,11 +443,11 @@ describe('linking from the card', () => {
 
   it('draws only the newest read', async () => {
     const { card, services } = make();
-    let first!: (list: LinkedSourceEntry[]) => void;
+    let first!: (list: LinkedList) => void;
     services.list.mockImplementationOnce(() => new Promise((done) => (first = done)));
     const older = card.load();
     await card.load();
-    first([entry()]);
+    first({ sources: [entry()], access: 'allowed' });
     await older;
 
     expect(card.rows[0]?.status).toEqual(say('Linked_NotLinked'));

@@ -19,9 +19,9 @@
 //   the folder picker (choosing) stays until the person answers it.
 
 import type { FinishOutcome } from '../api/session';
-import type { LinkedSourceEntry } from '../api/wire';
+import type { LinkAccess, LinkedList, LinkedSourceEntry } from '../api/wire';
 import { providerName } from '../library/linked';
-import { cardFor, entryFor, linkFailure, PROVIDERS, sentence, type LinkedRow, type Sentence } from './card';
+import { entryFor, linkFailure, rowsFor, sentence, type LinkedRow, type Sentence } from './card';
 import { answerReturns, tellLinked, type LinkReturn } from './hand-back';
 
 // How long the card waits before it reads the list again while a scan runs.
@@ -35,7 +35,7 @@ export interface Tab {
 
 export interface LinkedServices {
   signedIn(): boolean;
-  list(): Promise<LinkedSourceEntry[]>;
+  list(): Promise<LinkedList>;
   unlink(provider: string): Promise<void>;
   start(provider: string): Promise<string | null>;
   finish(provider: string, state: string, code: string, replace: boolean): Promise<FinishOutcome>;
@@ -46,7 +46,11 @@ export interface LinkedServices {
   go(url: string): void;
 }
 
-export type LinkedView = { kind: 'loading' } | { kind: 'signed-out' } | { kind: 'failed' } | { kind: 'ready'; sources: LinkedSourceEntry[] };
+export type LinkedView =
+  | { kind: 'loading' }
+  | { kind: 'signed-out' }
+  | { kind: 'failed' }
+  | { kind: 'ready'; sources: LinkedSourceEntry[]; access: LinkAccess };
 
 // A question the card asks before it acts.
 export type LinkedAsking = { kind: 'replace'; provider: string; account: string | null } | { kind: 'unlink'; entry: LinkedSourceEntry };
@@ -88,10 +92,17 @@ export class LinkedStorage {
     return this.working > 0;
   }
 
-  // A row for each provider, once the list is read. None while it loads or when it could not be read.
+  // The rows, once the list is read (see rowsFor). None while it loads or when it could not be read.
   get rows(): LinkedRow[] {
     const view = this.view;
-    return view.kind === 'ready' ? PROVIDERS.map((provider) => cardFor(entryFor(view.sources, provider), provider)) : [];
+    return view.kind === 'ready' ? rowsFor(view.sources, view.access) : [];
+  }
+
+  // Whether the card is shown. The server decides who may link, so the card waits for its answer: it is
+  // hidden while the list loads, when nobody is signed in, and when there are no rows. A list that could not
+  // be read shows the card, so a person with linked accounts can try again.
+  get visible(): boolean {
+    return this.view.kind === 'failed' || this.rows.length > 0;
   }
 
   async load(): Promise<void> {
@@ -103,7 +114,7 @@ export class LinkedStorage {
     }
     let read: LinkedView;
     try {
-      read = { kind: 'ready', sources: await this.services.list() };
+      read = { kind: 'ready', ...(await this.services.list()) };
     } catch {
       read = { kind: 'failed' };
     }

@@ -48,50 +48,50 @@
   }
 </script>
 
-<section class="card">
-  <h4><i class="icon">{icons.link}</i>{text('Linked_Heading')}</h4>
-  <p class="dim">{text('Linked_Intro')}</p>
+{#if card.visible}
+  <section class="card">
+    <h4><i class="icon">{icons.link}</i>{text('Linked_Heading')}</h4>
+    <p class="dim">{text('Linked_Intro')}</p>
 
-  {#if card.view.kind === 'signed-out'}
-    <p class="dim">{text('Linked_SignedOut')}</p>
-  {:else if card.view.kind === 'failed'}
-    <p class="error">{text('Linked_LoadFailed')}</p>
-    <div class="row">
-      <button class="glass-button" disabled={card.busy} onclick={() => card.load()}><i class="icon">{icons.refresh}</i>{text('Linked_Retry')}</button>
-    </div>
-  {:else if card.view.kind === 'ready'}
-    <ul class="accounts">
-      {#each card.rows as row (row.provider)}
-        <li>
-          <i class="icon mark {row.mark}">{icons.dot}</i>
-          <div class="lines">
-            <p class="head"><strong>{row.name}</strong><span class="dim">{say(row.status)}</span></p>
-            {#if row.count}<p class="dim">{say(row.count)}</p>{/if}
-            {#if row.warning}<p class="warn">{say(row.warning)}</p>{/if}
-            {#if card.note?.provider === row.provider}<p class="error" role="alert">{say(card.note.said)}</p>{/if}
-          </div>
-          <div class="row keys">
-            {#if row.canLink}
-              <button class="glass-button primary" disabled={card.busy} onclick={() => card.link(row.provider)}><i class="icon">{icons.link}</i>{text('Linked_Link')}</button>
-            {/if}
-            {#if row.canSignIn}
-              <button class="glass-button primary" disabled={card.busy} onclick={() => card.link(row.provider)}><i class="icon">{icons.signIn}</i>{text('Linked_SignIn')}</button>
-            {/if}
-            {#if row.canChooseFolders}
-              <button class="glass-button" disabled={card.busy} onclick={() => chooseFolders(row.provider)}><i class="icon">{icons.folderClosed}</i>{text('Linked_Folders')}</button>
-            {/if}
-            {#if row.canUnlink}
-              <button class="glass-button" disabled={card.busy} onclick={() => askUnlink(row.provider)}><i class="icon">{icons.unlink}</i>{text('Linked_Unlink')}</button>
-            {/if}
-            {#if row.canRetry}
-              <button class="glass-button" disabled={card.busy} onclick={() => card.load()}><i class="icon">{icons.refresh}</i>{text('Linked_Retry')}</button>
-            {/if}
-          </div>
-        </li>
-      {/each}
-    </ul>
-  {/if}
-</section>
+    {#if card.view.kind === 'failed'}
+      <p class="error">{text('Linked_LoadFailed')}</p>
+      <div class="row">
+        <button class="glass-button" disabled={card.busy} onclick={() => card.load()}><i class="icon">{icons.refresh}</i>{text('Linked_Retry')}</button>
+      </div>
+    {:else if card.view.kind === 'ready'}
+      <ul class="accounts">
+        {#each card.rows as row (row.provider)}
+          <li>
+            <i class="icon mark {row.mark}">{icons.dot}</i>
+            <div class="lines">
+              <p class="head"><strong>{row.name}</strong><span class="dim">{say(row.status)}</span></p>
+              {#if row.count}<p class="dim">{say(row.count)}</p>{/if}
+              {#if row.warning}<p class="warn">{say(row.warning)}</p>{/if}
+              {#if card.note?.provider === row.provider}<p class="error" role="alert">{say(card.note.said)}</p>{/if}
+            </div>
+            <div class="row keys">
+              {#if row.canLink}
+                <button class="glass-button primary" disabled={card.busy} onclick={() => card.link(row.provider)}><i class="icon">{icons.link}</i>{text('Linked_Link')}</button>
+              {/if}
+              {#if row.canSignIn}
+                <button class="glass-button primary" disabled={card.busy} onclick={() => card.link(row.provider)}><i class="icon">{icons.signIn}</i>{text('Linked_SignIn')}</button>
+              {/if}
+              {#if row.canChooseFolders}
+                <button class="glass-button" disabled={card.busy} onclick={() => chooseFolders(row.provider)}><i class="icon">{icons.folderClosed}</i>{text('Linked_Folders')}</button>
+              {/if}
+              {#if row.canUnlink}
+                <button class="glass-button" disabled={card.busy} onclick={() => askUnlink(row.provider)}><i class="icon">{icons.unlink}</i>{text('Linked_Unlink')}</button>
+              {/if}
+              {#if row.canRetry}
+                <button class="glass-button" disabled={card.busy} onclick={() => card.load()}><i class="icon">{icons.refresh}</i>{text('Linked_Retry')}</button>
+              {/if}
+            </div>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
+{/if}
 
 {#if card.asking?.kind === 'replace'}
   {@const asked = replacePrompt(card.asking)}
