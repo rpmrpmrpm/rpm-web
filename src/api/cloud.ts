@@ -4,8 +4,10 @@ import type { Api } from './http';
 import type { ListPlaysEntry } from '../library/list-plays';
 import type { CloudListen, PlaysEntry, PlaysRow } from '../library/plays';
 import {
+  readDriveContents,
   readDriveFolders,
   readFolderCount,
+  readFolderTally,
   readLinked,
   readPage,
   readQuota,
@@ -14,7 +16,9 @@ import {
   type CloudQuota,
   type CloudStream,
   type CloudTrack,
+  type DriveContents,
   type DriveFolder,
+  type FolderTally,
   type LinkedFolder,
   type LinkedList,
 } from './wire';
@@ -110,6 +114,19 @@ export class CloudClient {
   linkedFolders(provider: string, parentId: string | null): Promise<DriveFolder[]> {
     const parent = parentId === null ? '' : `?parent=${encodeURIComponent(parentId)}`;
     return this.api.json(`cloud/linked/${encodeURIComponent(provider)}/folders${parent}`, readDriveFolders);
+  }
+
+  // What is directly in a folder of linked storage: its folders, its audio files and its cover. parentId
+  // null is the root of the drive.
+  folderContents(provider: string, parentId: string | null): Promise<DriveContents> {
+    const parent = parentId === null ? '' : `?parent=${encodeURIComponent(parentId)}`;
+    return this.api.json(`cloud/linked/${encodeURIComponent(provider)}/folders/contents${parent}`, readDriveContents);
+  }
+
+  // How many audio files are under a folder of linked storage, and their size. It can take 12 seconds.
+  folderTally(provider: string, folder: LinkedFolder): Promise<FolderTally> {
+    const query = `id=${encodeURIComponent(folder.id)}&path=${encodeURIComponent(folder.path)}`;
+    return this.api.json(`cloud/linked/${encodeURIComponent(provider)}/folders/tally?${query}`, readFolderTally);
   }
 
   // Folders that hold music, for the folder picker to offer first. OneDrive can take ten seconds.

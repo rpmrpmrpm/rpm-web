@@ -236,6 +236,65 @@ export function readDriveFolders(raw: unknown): DriveFolder[] {
   return answer.folders.map(readDriveFolder);
 }
 
+// An audio file in a folder of linked storage, for the folder picker. number and title come from the file
+// name; format is the extension in capitals.
+export interface DriveAudioFile {
+  id: string;
+  name: string;
+  size: number;
+  format: string;
+  number: number | null;
+  title: string;
+}
+
+// What is directly in one folder of linked storage. cover is the folder's picture as a data: URL, or null.
+export interface DriveContents {
+  folders: DriveFolder[];
+  files: DriveAudioFile[];
+  cover: string | null;
+}
+
+const readAudioFile = (raw: unknown): DriveAudioFile => {
+  const file = record(raw, 'A file');
+  const name = text(file.name) ?? '';
+  return {
+    id: text(file.id) ?? '',
+    name,
+    size: number(file.size),
+    format: text(file.format) ?? '',
+    number: typeof file.number === 'number' ? file.number : null,
+    title: text(file.title) ?? name,
+  };
+};
+
+// The contents of a folder. An answer without its lists is an error, never an empty folder. A cover is
+// taken only as a picture inside the answer, so the page never loads one from another host.
+export function readDriveContents(raw: unknown): DriveContents {
+  const answer = record(raw, 'The folder contents');
+  if (!Array.isArray(answer.folders) || !Array.isArray(answer.files)) throw new ApiError(200, 'The folder contents have no lists.');
+  const cover = text(answer.cover);
+  return {
+    folders: answer.folders.map(readDriveFolder),
+    files: answer.files.map(readAudioFile),
+    cover: cover?.startsWith('data:image/') ? cover : null,
+  };
+}
+
+// The audio files under a folder of linked storage and their size. When complete is false the count
+// stopped early, and the numbers are the least there are.
+export interface FolderTally {
+  tracks: number;
+  bytes: number;
+  complete: boolean;
+}
+
+// A tally. One without its numbers is an error, because a count not read is not zero.
+export function readFolderTally(raw: unknown): FolderTally {
+  const answer = record(raw, 'The folder tally');
+  if (typeof answer.tracks !== 'number' || typeof answer.bytes !== 'number') throw new ApiError(200, 'The folder tally has no numbers.');
+  return { tracks: answer.tracks, bytes: answer.bytes, complete: answer.complete === true };
+}
+
 // How many of the account's tracks are under a folder. A count that is not in the answer is an error,
 // because a count not read is not zero.
 export function readFolderCount(raw: unknown): number {
