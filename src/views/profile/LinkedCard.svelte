@@ -114,7 +114,7 @@
 {/if}
 
 {#if card.choosing}
-  <LinkedFolders entry={card.choosing} onClose={(saved) => card.foldersClosed(saved)} />
+  <LinkedFolders entry={card.choosing} onClose={() => card.foldersClosed()} />
 {/if}
 
 <style>

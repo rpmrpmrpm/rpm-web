@@ -106,6 +106,12 @@ describe('the card', () => {
     expect([row.canLink, row.canSignIn, row.canChooseFolders, row.canUnlink, row.canRetry]).toEqual([false, false, false, true, false]);
   });
 
+  it('rowsFor does not ask a refused account to sign in again, as it has no Sign in button', () => {
+    const [row] = rowsFor([entry({ state: 'needs-signin' })], 'refused');
+    expect(row?.canSignIn).toBe(false);
+    expect(row?.warning).toBeNull();
+  });
+
   it('rowsFor lists nothing for a refused account with nothing linked', () => {
     expect(rowsFor([], 'refused')).toEqual([]);
     expect(rowsFor([entry({ state: 'removing' })], 'refused')).toEqual([]);
@@ -541,6 +547,24 @@ describe('linking from the card', () => {
 
     expect(tab.close).toHaveBeenCalled();
     expect(card.note).toEqual({ provider: 'dropbox', said: say('Linked_LinkFailed', 'Dropbox') });
+  });
+
+  it('reads the list again when the link cannot start, so a card drawn before the mark was taken away changes', async () => {
+    const { card, services } = make({ start: null });
+    await card.load();
+    services.list.mockResolvedValueOnce({ sources: [], access: 'refused' });
+    await card.link('dropbox');
+
+    await vi.waitFor(() => expect(card.visible).toBe(false));
+  });
+
+  it('reads the list again when the folders window closes without saving', async () => {
+    const { card, services } = make({ lists: [[entry()]] });
+    await card.load();
+    services.list.mockResolvedValueOnce({ sources: [entry()], access: 'refused' });
+    card.foldersClosed();
+
+    await vi.waitFor(() => expect(card.rows[0]?.canChooseFolders).toBe(false));
   });
 
   it('opens the consent in this tab when no tab can be opened', async () => {

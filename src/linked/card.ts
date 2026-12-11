@@ -66,7 +66,10 @@ export function rowsFor(sources: readonly LinkedSourceEntry[], access: LinkAcces
       return linked ? [cardFor(entry, provider)] : [];
     }
     if (entry?.state !== 'linked' && entry?.state !== 'needs-signin') return [];
-    return [{ ...cardFor(entry, provider), canLink: false, canSignIn: false, canChooseFolders: false, canRetry: false }];
+    const row = cardFor(entry, provider);
+    // The account cannot sign in again, so it is not asked to.
+    const warning = entry.state === 'needs-signin' ? null : row.warning;
+    return [{ ...row, warning, canLink: false, canSignIn: false, canChooseFolders: false, canRetry: false }];
   });
 }
 

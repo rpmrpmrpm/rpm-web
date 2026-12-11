@@ -155,6 +155,8 @@ export class LinkedStorage {
       if (!address) {
         tab?.close();
         this.tell(provider, linkFailure('failed', provider), null);
+        // The link may have been refused because the account may no longer link. The new list says so.
+        void this.load();
         return;
       }
       this.waiting.set(provider, replace);
@@ -252,10 +254,12 @@ export class LinkedStorage {
     this.choosing = entry;
   }
 
-  // The folder picker closed. Saved folders start a scan, so the list is read again.
-  foldersClosed(saved: boolean) {
+  // The folder picker closed. The list is read again after a save, which starts a scan, and also after a close
+  // without one: the folders may not have opened because the account may no longer link, and the new list says
+  // so.
+  foldersClosed() {
     this.choosing = null;
-    if (saved) void this.load();
+    void this.load();
   }
 
   close() {
