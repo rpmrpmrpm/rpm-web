@@ -1,7 +1,7 @@
 // Turning a listing into a wall.
 
 import type { CloudTrack } from '../api/wire';
-import { albumArtistOf, albumNameOf, discOf, folderOf, keyOfTrack, trackOf } from './grouping';
+import { albumArtistOf, albumNameOf, discOf, filedPathOf, folderOf, keyOfTrack, trackOf } from './grouping';
 import { byDisc } from './tracklist';
 
 export interface CloudAlbum {
@@ -73,7 +73,7 @@ export function groupAlbums(tracks: readonly CloudTrack[]): CloudAlbum[] {
   }
 
   const albums = [...byKey].map(([key, rows]): CloudAlbum => {
-    const folder = folderOf(rows[0]!.relativePath);
+    const folder = folderOf(filedPathOf(rows[0]!));
 
     // Title first, so it is the tiebreak: two tracks with no number read alphabetically and not in
     // whatever order the listing arrived in.

@@ -3,7 +3,7 @@
 // belongs to its album artist, a merged multi-disc set is one record, and a disc given its own folder
 // reads as its own record. This is the desktop's rule, as the phone apps have it.
 
-import type { CloudTrack } from '../api/wire';
+import { isLinked, type CloudTrack } from '../api/wire';
 
 const blank = (value: string | null | undefined) => !value || value.trim().length === 0;
 const norm = (value: string | null | undefined) => (value ?? '').trim().toLowerCase();
@@ -41,8 +41,62 @@ export function albumKey(
   return `tags:${norm(owner)}|${norm(name)}`;
 }
 
+// The path a linked track is filed under: its path in the person's storage, with a folder named after its
+// album in front of the file name. rpm files its own library as Artist/Album/track, so there a folder is an
+// album. A folder in the person's Dropbox or OneDrive is filed by the person and can hold loose tracks of many
+// records, so each record gets a folder of its own. Nothing is added when the folder already has the album's
+// name, or when the track has no album name: those tracks stay in the folder, which is their album.
+// The album name loses its disc decoration, so the discs of a set are one album. RPM.Core's
+// CloudAlbumGrouping.LinkedPathFor is the same rule: change both. Null when the track has no path.
+export function linkedPathOf(relativePath: string | null | undefined, album: string | null | undefined): string | null {
+  if (blank(relativePath)) return null;
+  const path = relativePath!.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  if (blank(album)) return path;
+
+  const name = normalizedAlbumName(album!);
+  const named = sanitizedSegment(name);
+  if (!named) return path;
+
+  const cut = path.lastIndexOf('/');
+  const folder = cut < 0 ? '' : path.slice(0, cut);
+  const last = segment(folder, 0);
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  if (last !== null && (same(last, album!) || same(last, name) || same(last, named))) return path;
+
+  return `${folder ? `${folder}/` : ''}${named}/${path.slice(cut + 1)}`;
+}
+
+// A folder name as the desktop writes one (RPM.Core's PathSanitizer.SanitizeSegment), or the empty string
+// when nothing is left.
+const INVALID_IN_NAME = new Set(['<', '>', ':', '"', '|', '?', '*']);
+const RESERVED_NAMES = new Set(['CON', 'PRN', 'AUX', 'NUL', ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((n) => [`COM${n}`, `LPT${n}`])]);
+const MAX_SEGMENT_LENGTH = 120;
+
+function sanitizedSegment(value: string): string {
+  let out = '';
+  let lastWasSpace = false;
+  for (const unit of value.split('')) {
+    let ch = unit;
+    if (ch === '/' || ch === '\\' || /\s/.test(ch)) ch = ' ';
+    else if (/\p{Cc}/u.test(ch) || INVALID_IN_NAME.has(ch)) continue;
+    if (ch === ' ') {
+      if (lastWasSpace) continue;
+      lastWasSpace = true;
+    } else lastWasSpace = false;
+    out += ch;
+  }
+  let result = out.trim().replace(/\.+$/, '');
+  if (!result) return '';
+  if (result.length > MAX_SEGMENT_LENGTH) result = result.slice(0, MAX_SEGMENT_LENGTH).replace(/[ .]+$/, '');
+  return RESERVED_NAMES.has(result.toUpperCase()) ? `${result}_` : result;
+}
+
+// Where a track is filed, for the album rule: its own path, or for a linked track the path linkedPathOf gives.
+export const filedPathOf = (track: CloudTrack): string | null | undefined =>
+  isLinked(track) ? linkedPathOf(track.relativePath, track.album) : track.relativePath;
+
 export const keyOfTrack = (track: CloudTrack): string =>
-  albumKey(track.relativePath, track.tags?.albumArtist, track.artist, track.album);
+  albumKey(filedPathOf(track), track.tags?.albumArtist, track.artist, track.album);
 
 function firstFilled(values: readonly (string | null | undefined)[]): string | null {
   const found = values.find((value) => !blank(value));

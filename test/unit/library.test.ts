@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { readTrack, type CloudTrack, type CloudTrackTags } from '../../src/api/wire';
 import { addedOf, groupAlbums, sortAlbums, yearOf } from '../../src/library/albums';
 import { coverKey, coverKeyForTrack, coverSpellings, discKeyForTrack } from '../../src/library/art-key';
-import { albumArtistOf, albumKey, albumNameOf, folderOf, normalizedAlbumName } from '../../src/library/grouping';
+import { albumArtistOf, albumKey, albumNameOf, folderOf, linkedPathOf, normalizedAlbumName } from '../../src/library/grouping';
 import { byDisc } from '../../src/library/tracklist';
 
 let next = 0;
@@ -51,6 +51,73 @@ describe('which rows are one album', () => {
   it('tracks loose at the library root are one album', () => {
     expect(groupAlbums([row('one.flac'), row('two.flac')])).toHaveLength(1);
     expect(folderOf('stray one.flac')).toBe('');
+  });
+
+  // A folder in the person's Dropbox or OneDrive is filed by the person, not by rpm. The same rule as
+  // RPM.Core's CloudAlbumGrouping.LinkedPathFor, with the same cases.
+  const linked = (path: string, album: string | null, artist: string | null = 'Someone', albumArtist?: string) =>
+    row(path, { album, artist, source: 'linked', provider: 'onedrive' }, albumArtist ? { albumArtist } : {});
+
+  it('a linked folder of loose tracks is one album per record, and the untagged ones stay together', () => {
+    const albums = groupAlbums([
+      linked('User Tracks/Rosa Parks.mp3', 'Aquemini', 'OutKast'),
+      linked('User Tracks/Juicy.mp3', 'Ready to Die', 'The Notorious B.I.G.'),
+      linked('User Tracks/Doo Wop (That Thing).mp3', 'The Miseducation of Lauryn Hill', 'Lauryn Hill'),
+      linked('User Tracks/Jump Around.mp3', null, null),
+      linked('User Tracks/Scenario.mp3', '  ', null),
+    ]);
+    expect(albums).toHaveLength(4);
+    const loose = albums.find((album) => album.tracks.length === 2)!;
+    expect(loose.album).toBe('User Tracks');
+    expect(albums.find((album) => album.album === 'Aquemini')!.tracks).toHaveLength(1);
+  });
+
+  it('a linked compilation is one album, with loose tracks of it in the folder above', () => {
+    expect(
+      groupAlbums([
+        linked('Mixes/Now 22/01 Rhythm Is a Dancer.flac', 'Now 22', 'Snap!', 'Various Artists'),
+        linked('Mixes/Now 22/02 Ebeneezer Goode.flac', 'Now 22', 'The Shamen', 'Various Artists'),
+        linked('Mixes/03 Sleeping Satellite.flac', 'Now 22', 'Tasmin Archer'),
+        linked('Mixes/04 Would I Lie to You.flac', 'Now 22', 'Charles & Eddie'),
+      ]),
+    ).toHaveLength(1);
+  });
+
+  it('a linked set with the disc in its album name is one album', () => {
+    expect(groupAlbums([linked('Stuff/1-01 Intro.flac', 'Record (Disc 1)'), linked('Stuff/2-01 Outro.flac', 'Record (Disc 2)')])).toHaveLength(1);
+  });
+
+  it('a linked folder that names its album is one album with its untagged tracks', () => {
+    expect(
+      groupAlbums([
+        linked('Music/OutKast/Aquemini/01 Hold On.mp3', 'Aquemini'),
+        linked('Music/OutKast/Aquemini/02 Return of the G.mp3', 'aquemini'),
+        linked('Music/OutKast/Aquemini/03 Rosa Parks.mp3', null),
+      ]),
+    ).toHaveLength(1);
+  });
+
+  it('a linked track is filed in a folder named after its album', () => {
+    const cases: [string, string | null, string][] = [
+      ['User Tracks/Rosa Parks.mp3', 'Aquemini', 'User Tracks/Aquemini/Rosa Parks.mp3'],
+      ['Music/OutKast/Aquemini/03 Rosa Parks.mp3', 'Aquemini', 'Music/OutKast/Aquemini/03 Rosa Parks.mp3'],
+      ['Music/OutKast/AQUEMINI/03 Rosa Parks.mp3', 'Aquemini', 'Music/OutKast/AQUEMINI/03 Rosa Parks.mp3'],
+      ['User Tracks/Jump Around.mp3', null, 'User Tracks/Jump Around.mp3'],
+      ['User Tracks/Jump Around.mp3', ' ', 'User Tracks/Jump Around.mp3'],
+      ['Stuff/2-01 Outro.flac', 'Record (Disc 2)', 'Stuff/Record/2-01 Outro.flac'],
+      ['Record (Disc 2)/2-01 Outro.flac', 'Record (Disc 2)', 'Record (Disc 2)/2-01 Outro.flac'],
+      ['Live/01 Intro.flac', 'Live: 1999', 'Live/Live 1999/01 Intro.flac'],
+      ['Live 1999/01 Intro.flac', 'Live: 1999', 'Live 1999/01 Intro.flac'],
+      ['Mixes/01 x.flac', 'AC/DC Live', 'Mixes/AC DC Live/01 x.flac'],
+      ['Rosa Parks.mp3', 'Aquemini', 'Aquemini/Rosa Parks.mp3'],
+      ['\\Music\\Rosa Parks.mp3', 'Aquemini', 'Music/Aquemini/Rosa Parks.mp3'],
+    ];
+    for (const [path, album, filed] of cases) expect(linkedPathOf(path, album)).toBe(filed);
+    expect(linkedPathOf(null, 'Aquemini')).toBeNull();
+  });
+
+  it("rpm's own library still groups by the folder alone", () => {
+    expect(groupAlbums([row('Band/Record/01 One.flac', { album: 'Record' }), row('Band/Record/02 Two.flac', { album: 'Record (Bonus)' })])).toHaveLength(1);
   });
 
   it('without a path the tags answer, and disc decorations come off', () => {
