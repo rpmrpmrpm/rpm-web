@@ -18,9 +18,10 @@
   // Save sends the whole list. When the change removes tracks from the library, it asks first, with the
   // number from the cloud.
   //
-  // A read of the suggestions or of the tree that fails is said once, at the top of the window, with Try
-  // again, which runs every failed read again. The right pane says its own failure. A count that fails is
-  // said at the foot, with its own Try again.
+  // A read of the suggestions, of the root or of a folder opened in the tree that fails is said once, at the
+  // top of the window, with Try again, which runs every failed read again. What failed is worked out from
+  // the reads, so a read that works on a later try is no longer said. The right pane says its own failure.
+  // A count that fails is said at the foot, with its own Try again.
   //
   // What arrives on its own schedule: the suggestions, each folder's read, each count and the save. Each
   // changes only its own part of the window. An answer that arrives after the window closed is dropped
@@ -70,8 +71,8 @@
   let tallies = $state.raw(new Map<string, Tally>());
   // The folder the person chose for the right pane, or null until they choose one.
   let picked = $state.raw<DriveFolder | null>(null);
-  // The reads of the suggestions and of the tree that failed. Try again runs them again.
-  let failed = $state.raw<(() => Promise<void>)[]>([]);
+  // Folders whose read failed when they were opened in the tree. Try again opens them again.
+  let openFailed = $state.raw(new Set<string>());
   // What the foot says in place of the total: the folder limit, or a save that failed.
   let notice = $state<string | null>(null);
   let saving = $state(false);
@@ -87,7 +88,8 @@
   const listed = $derived(shortlist(account.folders, suggested ?? []));
   const rows = $derived(flatten(levels, open));
   const rootFailed = $derived(contents.get(null) === 'failed');
-  const view = $derived(foldersView({ failedReads: failed.length, suggestFailed, rootFailed, suggested, shortlisted: listed.length }));
+  const failedReads = $derived((suggestFailed ? 1 : 0) + (rootFailed ? 1 : 0) + openFailed.size);
+  const view = $derived(foldersView({ failedReads, suggestFailed, rootFailed, suggested, shortlisted: listed.length }));
   const chosen = $derived.by(() => {
     void changes;
     return chosenFolder(picked, choice.ticked, suggested);
@@ -114,39 +116,36 @@
       const read = await cloud.suggestFolders(account.provider);
       if (!gone) suggested = read;
     } catch {
-      if (gone) return;
-      suggestFailed = true;
-      failed = [...failed, readSuggested];
+      if (!gone) suggestFailed = true;
     }
   }
 
-  // Reads what is in folder id, or in the root for null. True when it was read.
-  async function read(id: string | null): Promise<boolean> {
+  // Reads what is in folder id, or in the root for null. A folder opened in the tree whose read fails is
+  // closed, and said at the top unless the right pane shows it and says it there.
+  async function read(id: string | null) {
     contents = new Map(contents).set(id, 'reading');
     try {
       const answer = await cloud.folderContents(account.provider, id);
-      if (gone) return false;
+      if (gone) return;
       contents = new Map(contents).set(id, answer);
       levels = new Map(levels).set(id, answer.folders);
-      return true;
+      if (id !== null) openFailed = without(openFailed, id);
+      reveal(answer.folders);
     } catch {
-      if (!gone) contents = new Map(contents).set(id, 'failed');
-      return false;
+      if (gone) return;
+      contents = new Map(contents).set(id, 'failed');
+      if (id !== null && open.has(id)) {
+        open = without(open, id);
+        if (id !== (chosen?.id ?? null)) openFailed = adding(openFailed, id);
+      }
     }
   }
 
-  async function readRoot() {
-    if (!(await read(null)) && !gone) failed = [...failed, readRoot];
-  }
-
-  async function openFolder(id: string) {
+  function openFolder(id: string) {
     open = adding(open, id);
+    openFailed = without(openFailed, id);
     const known = contents.get(id);
-    if (known !== undefined && known !== 'failed') return;
-    if (!(await read(id)) && !gone) {
-      open = without(open, id);
-      failed = [...failed, () => openFolder(id)];
-    }
+    if (known === undefined || known === 'failed') void read(id);
   }
 
   function toggle(folder: DriveFolder) {
@@ -154,21 +153,29 @@
     else void openFolder(folder.id);
   }
 
-  // Shows the folder in the right pane, and opens it and the folders it is in, so the tree shows where it
-  // is. Its read is the same one, so opening costs nothing more. The folders it is in are known by path
-  // from the levels read so far; a folder reached from the right pane was reached through them.
-  function pick(folder: DriveFolder) {
-    picked = folder;
-    const inside = folder.path.toLowerCase();
-    const next = new Set(open).add(folder.id);
-    for (const level of levels.values()) for (const outer of level) if (inside.startsWith(outer.path.toLowerCase() + '/')) next.add(outer.id);
-    open = next;
+  // Opens each folder of level that the picked folder is in. Called for every level that is read, so a
+  // folder picked from the top list is revealed as the levels above it arrive.
+  function reveal(level: readonly DriveFolder[]) {
+    if (!picked) return;
+    const inside = picked.path.toLowerCase();
+    const outer = level.filter((folder) => inside.startsWith(folder.path.toLowerCase().replace(/\/+$/, '') + '/'));
+    if (outer.length > 0) open = new Set([...open, ...outer.map((folder) => folder.id)]);
   }
 
-  // The right pane's folder is read when it is chosen and not read yet.
+  // Shows the folder in the right pane, and opens it and the folders it is in, so the tree shows where it
+  // is. Its read is the same one, so opening costs nothing more.
+  function pick(folder: DriveFolder) {
+    picked = folder;
+    open = adding(open, folder.id);
+    openFailed = without(openFailed, folder.id);
+    for (const level of levels.values()) reveal(level);
+  }
+
+  // The right pane's folder, and every open folder, is read when it is not read yet.
   $effect(() => {
     const id = chosen?.id ?? null;
     if (!contents.has(id)) void read(id);
+    for (const folder of open) if (!contents.has(folder)) void read(folder);
   });
 
   async function count(folder: { id: string; path: string }) {
@@ -196,9 +203,9 @@
 
   // The reads run side by side, so a slow read of the suggestions does not hold back the tree.
   function retry() {
-    const again = failed;
-    failed = [];
-    for (const run of again) void run();
+    if (suggestFailed) void readSuggested();
+    if (rootFailed) void read(null);
+    for (const id of openFailed) openFolder(id);
   }
 
   // box: the box that was clicked. A folder past MAX_FOLDERS is not ticked, and the box is unticked again
@@ -237,7 +244,7 @@
   const pathLabel = (path: string) => path.replace(/^\/+/, '').split('/').join(' / ');
 
   void readSuggested();
-  void readRoot();
+  void read(null);
 </script>
 
 {#snippet row(folder: DriveFolder, label: string, depth: number | null)}
