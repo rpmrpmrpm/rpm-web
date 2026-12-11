@@ -52,13 +52,19 @@ export function entryFor(sources: readonly LinkedSourceEntry[], provider: string
 
 const nothing = { canLink: false, canSignIn: false, canChooseFolders: false, canUnlink: false, canRetry: false };
 
-// The rows to draw, in order. An account that may link, or whose access is unknown, gets every provider. An
-// account that may not link gets only the providers it has linked, with only Unlink, so it can still take
-// rpm's access away. No rows means the card is not shown.
+// The rows to draw, in order. An account that may link gets every provider. An account that may not link gets
+// only the providers it has linked, with only Unlink, so it can still take rpm's access away. When the server
+// could not say ('unknown'), only the providers the account has linked are drawn, with their usual buttons:
+// an account with a link was allowed to make it, and an account without one must not see the card. No rows
+// means the card is not shown.
 export function rowsFor(sources: readonly LinkedSourceEntry[], access: LinkAccess): LinkedRow[] {
-  if (access !== 'refused') return PROVIDERS.map((provider) => cardFor(entryFor(sources, provider), provider));
+  if (access === 'allowed') return PROVIDERS.map((provider) => cardFor(entryFor(sources, provider), provider));
   return PROVIDERS.flatMap((provider) => {
     const entry = entryFor(sources, provider);
+    if (access === 'unknown') {
+      const linked = entry?.state === 'linked' || entry?.state === 'needs-signin' || entry?.state === 'unavailable';
+      return linked ? [cardFor(entry, provider)] : [];
+    }
     if (entry?.state !== 'linked' && entry?.state !== 'needs-signin') return [];
     return [{ ...cardFor(entry, provider), canLink: false, canSignIn: false, canChooseFolders: false, canRetry: false }];
   });

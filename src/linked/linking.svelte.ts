@@ -52,6 +52,19 @@ export type LinkedView =
   | { kind: 'failed' }
   | { kind: 'ready'; sources: LinkedSourceEntry[]; access: LinkAccess };
 
+// The access the card is drawn with, or null when the card is hidden. The server decides who may link, so the
+// card waits for its answer: it is hidden while the list loads, when nobody is signed in, and when there are
+// no rows. An answer that could not decide ('unknown') and a list that could not be read never show the card
+// to an account that was not shown it. `before` is the access the card was last shown with, or null. An
+// unknown answer is drawn with it, so a short failure on the server does not change the card. A failed list
+// shows the card, with Retry, only when it was shown before.
+export function shownWith(view: LinkedView, before: LinkAccess | null): LinkAccess | null {
+  if (view.kind === 'failed') return before;
+  if (view.kind !== 'ready') return null;
+  const access = view.access === 'unknown' ? (before ?? 'unknown') : view.access;
+  return rowsFor(view.sources, access).length > 0 ? access : null;
+}
+
 // A question the card asks before it acts.
 export type LinkedAsking = { kind: 'replace'; provider: string; account: string | null } | { kind: 'unlink'; entry: LinkedSourceEntry };
 
@@ -63,6 +76,9 @@ export class LinkedStorage {
   // The account whose folders are being chosen, or null.
   choosing = $state.raw<LinkedSourceEntry | null>(null);
   private working = $state(0);
+  // The access the card is drawn with, or null while it is hidden (see shownWith). The app is mounted only
+  // while someone is signed in (App.svelte), so this belongs to one account.
+  private shown = $state.raw<LinkAccess | null>(null);
 
   // The providers a consent tab was opened for, and whether that link replaces the account linked now.
   private readonly waiting = new Map<string, boolean>();
@@ -95,14 +111,12 @@ export class LinkedStorage {
   // The rows, once the list is read (see rowsFor). None while it loads or when it could not be read.
   get rows(): LinkedRow[] {
     const view = this.view;
-    return view.kind === 'ready' ? rowsFor(view.sources, view.access) : [];
+    return view.kind === 'ready' && this.shown ? rowsFor(view.sources, this.shown) : [];
   }
 
-  // Whether the card is shown. The server decides who may link, so the card waits for its answer: it is
-  // hidden while the list loads, when nobody is signed in, and when there are no rows. A list that could not
-  // be read shows the card, so a person with linked accounts can try again.
+  // Whether the card is shown (see shownWith).
   get visible(): boolean {
-    return this.view.kind === 'failed' || this.rows.length > 0;
+    return this.shown !== null;
   }
 
   async load(): Promise<void> {
@@ -110,6 +124,7 @@ export class LinkedStorage {
     clearTimeout(this.scanRead);
     if (!this.services.signedIn()) {
       this.view = { kind: 'signed-out' };
+      this.shown = null;
       return;
     }
     let read: LinkedView;
@@ -119,6 +134,7 @@ export class LinkedStorage {
       read = { kind: 'failed' };
     }
     if (ticket !== this.reads) return;
+    this.shown = shownWith(read, this.shown);
     this.view = read;
     // The count and "(scanning)" change while a scan runs, so the card reads them again until it ends.
     if (read.kind === 'ready' && read.sources.some((source) => source.scanning)) this.scanRead = setTimeout(() => void this.load(), SCAN_READ_MS);

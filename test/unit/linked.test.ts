@@ -92,8 +92,10 @@ describe('the card', () => {
     expect(rows[1]).toEqual(cardFor(null, 'onedrive'));
   });
 
-  it('rowsFor lists every provider for an unknown answer', () => {
-    expect(rowsFor([], 'unknown').map((row) => row.provider)).toEqual(['dropbox', 'onedrive', 'googledrive']);
+  it.each(['linked', 'needs-signin', 'unavailable'])('rowsFor lists only the accounts already linked for an unknown answer (%s)', (state) => {
+    const rows = rowsFor([entry({ state }), entry({ provider: 'onedrive', state: 'removing' })], 'unknown');
+    expect(rows).toEqual([cardFor(entry({ state }), 'dropbox')]);
+    expect(rowsFor([], 'unknown')).toEqual([]);
   });
 
   it.each(['linked', 'needs-signin'])('rowsFor lists only providers with an account, with only unlink, for a refused account (%s)', (state) => {
@@ -400,11 +402,9 @@ describe('linking from the card', () => {
     expect(card.rows).toEqual([]);
   });
 
-  it('the card is visible when the list failed or has rows, and hidden while loading, signed out, or with no rows', async () => {
-    const failed = make({ lists: [new Error('offline')] });
-    expect(failed.card.visible).toBe(false);
-    await failed.card.load();
-    expect(failed.card.visible).toBe(true);
+  it('the card is visible when it has rows, and hidden while loading, signed out, or with no rows', async () => {
+    const loading = make();
+    expect(loading.card.visible).toBe(false);
 
     const allowed = make({ lists: [[]], access: 'allowed' });
     await allowed.card.load();
@@ -423,6 +423,40 @@ describe('linking from the card', () => {
     signedOut.services.signedIn = () => false;
     await signedOut.card.load();
     expect(signedOut.card.visible).toBe(false);
+  });
+
+  it('a card that was not shown stays hidden when the server cannot answer', async () => {
+    const failed = make({ lists: [new Error('offline')] });
+    await failed.card.load();
+    expect(failed.card.visible).toBe(false);
+
+    const unknown = make({ lists: [[]], access: 'unknown' });
+    await unknown.card.load();
+    expect(unknown.card.visible).toBe(false);
+    expect(unknown.card.rows).toEqual([]);
+  });
+
+  it('an unknown answer shows the accounts already linked', async () => {
+    const { card } = make({ lists: [[entry()]], access: 'unknown' });
+    await card.load();
+
+    expect(card.visible).toBe(true);
+    expect(card.rows.map((row) => row.provider)).toEqual(['dropbox']);
+  });
+
+  it('a card that was shown keeps its access when the server cannot answer', async () => {
+    const { card, services } = make({ lists: [[]], access: 'allowed' });
+    await card.load();
+
+    services.list.mockRejectedValueOnce(new Error('offline'));
+    await card.load();
+    expect(card.view).toEqual({ kind: 'failed' });
+    expect(card.visible).toBe(true);
+
+    services.list.mockResolvedValueOnce({ sources: [], access: 'unknown' });
+    await card.load();
+    expect(card.visible).toBe(true);
+    expect(card.rows.map((row) => row.provider)).toEqual(['dropbox', 'onedrive', 'googledrive']);
   });
 
   it('shows a row for each provider once the list is read', async () => {
