@@ -316,6 +316,7 @@
 "Linked_LinkedAs": "已关联：{0}",
 "Linked_LoadFailed": "无法加载关联的存储。",
 "Linked_Looking": "正在查找包含音乐的文件夹",
+"Linked_NoDrive": "此账户没有 {0}。请重新关联并选择其他账户。",
 "Linked_NoSuggestions": "未找到包含音乐的文件夹。请在下方选择。",
 "Linked_NotLinked": "未关联",
 "Linked_PlayMissing": "此文件已不在 {0} 中。",

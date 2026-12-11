@@ -55,6 +55,35 @@ export function shortlist(ticked: readonly LinkedFolder[], suggested: readonly D
 }
 
 // A folder that is no longer ticked, with how many tracks the library holds from it.
+// What the folders window shows about its reads. failed: the one line at the top that says a read failed,
+// with Try again for every read that failed. suggested: what goes under the suggestions heading; 'hidden'
+// leaves the heading out, when the suggestions could not be read and no folder is ticked. tree: the whole
+// drive, left out when its top level could not be read.
+export interface FoldersView {
+  failed: boolean;
+  suggested: 'hidden' | 'looking' | 'none' | 'list';
+  tree: boolean;
+}
+
+export function foldersView(reads: {
+  failedReads: number;
+  suggestFailed: boolean;
+  rootFailed: boolean;
+  suggested: readonly DriveFolder[] | null;
+  shortlisted: number;
+}): FoldersView {
+  const suggested = reads.suggestFailed
+    ? reads.shortlisted > 0
+      ? 'list'
+      : 'hidden'
+    : reads.suggested === null
+      ? 'looking'
+      : reads.suggested.length === 0
+        ? 'none'
+        : 'list';
+  return { failed: reads.failedReads > 0, suggested, tree: !reads.rootFailed };
+}
+
 export interface RemovedFolder {
   folder: LinkedFolder;
   tracks: number;

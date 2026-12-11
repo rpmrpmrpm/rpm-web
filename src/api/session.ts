@@ -16,7 +16,8 @@ export interface User {
 // How a link of Dropbox or OneDrive ended. other-account: another account of the provider is linked, and
 // the person is asked before it is replaced. Its name is null when the provider gave none. expired: the
 // consent took too long, or its code was used.
-export type FinishOutcome = { kind: 'linked' } | { kind: 'other-account'; linkedAccount: string | null } | { kind: 'expired' } | { kind: 'failed' };
+// no-drive: the account signed in to has no drive to read, so nothing was linked.
+export type FinishOutcome = { kind: 'linked' } | { kind: 'other-account'; linkedAccount: string | null } | { kind: 'no-drive' } | { kind: 'expired' } | { kind: 'failed' };
 
 export interface DiscogsStatus {
   connected: boolean;
@@ -358,6 +359,7 @@ export class Session implements TokenSource {
       if (response.status === 409) {
         const said = (await response.json().catch(() => null)) as { reason?: unknown; linkedAccount?: unknown } | null;
         if (said?.reason === 'other-account') return { kind: 'other-account', linkedAccount: typeof said.linkedAccount === 'string' && said.linkedAccount ? said.linkedAccount : null };
+        if (said?.reason === 'no-drive') return { kind: 'no-drive' };
       }
       return { kind: 'failed' };
     } catch {

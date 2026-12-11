@@ -141,6 +141,8 @@ export function linkFailure(end: LinkEnd, provider: string): Sentence | null {
       return null;
     case 'expired':
       return sentence('Linked_LinkExpired');
+    case 'no-drive':
+      return sentence('Linked_NoDrive', providerName(provider));
     default:
       return sentence('Linked_LinkFailed', providerName(provider));
   }

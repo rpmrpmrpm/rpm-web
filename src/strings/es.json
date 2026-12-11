@@ -316,6 +316,7 @@
 "Linked_LinkedAs": "Vinculado como {0}",
 "Linked_LoadFailed": "No se pudo cargar el almacenamiento vinculado.",
 "Linked_Looking": "Buscando carpetas con música",
+"Linked_NoDrive": "Esta cuenta no tiene {0}. Vuelve a vincular y elige otra cuenta.",
 "Linked_NoSuggestions": "No se encontraron carpetas con música. Elígelas abajo.",
 "Linked_NotLinked": "No vinculado",
 "Linked_PlayMissing": "Este archivo ya no está en {0}.",

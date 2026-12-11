@@ -316,6 +316,7 @@
 "Linked_LinkedAs": "Verknüpft als {0}",
 "Linked_LoadFailed": "Der verknüpfte Speicher konnte nicht geladen werden.",
 "Linked_Looking": "Ordner mit Musik werden gesucht",
+"Linked_NoDrive": "Dieses Konto hat kein {0}. Verknüpfe erneut und wähle ein anderes Konto.",
 "Linked_NoSuggestions": "Keine Ordner mit Musik gefunden. Wähle sie unten aus.",
 "Linked_NotLinked": "Nicht verknüpft",
 "Linked_PlayMissing": "Diese Datei ist nicht mehr in {0}.",

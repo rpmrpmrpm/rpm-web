@@ -5,7 +5,7 @@ import { CloudClient } from '../../src/api/cloud';
 import type { FinishOutcome } from '../../src/api/session';
 import { readLinked, type DriveFolder, type LinkAccess, type LinkedList, type LinkedSourceEntry } from '../../src/api/wire';
 import { cardFor, entryFor, linkFailure, PROVIDERS, replacePrompt, rowsFor, unlinkPrompt, type Sentence } from '../../src/linked/card';
-import { FolderChoice, flatten, MAX_FOLDERS, question, saveFolders, shortlist } from '../../src/linked/folders';
+import { FolderChoice, flatten, foldersView, MAX_FOLDERS, question, saveFolders, shortlist } from '../../src/linked/folders';
 import { announce, answerReturns, readReturn, type LinkReturn } from '../../src/linked/hand-back';
 import { LinkedStorage, type LinkedServices, type Tab } from '../../src/linked/linking.svelte';
 
@@ -193,6 +193,7 @@ describe('the card', () => {
     expect(linkFailure('expired', 'dropbox')).toEqual(say('Linked_LinkExpired'));
     expect(linkFailure('refused', 'onedrive')).toEqual(say('Linked_LinkFailed', 'OneDrive'));
     expect(linkFailure('failed', 'onedrive')).toEqual(say('Linked_LinkFailed', 'OneDrive'));
+    expect(linkFailure('no-drive', 'onedrive')).toEqual(say('Linked_NoDrive', 'OneDrive'));
   });
 });
 
@@ -234,6 +235,21 @@ describe('the folders that are ticked', () => {
 
   it('lists the ticked folders first and each folder once', () => {
     expect(shortlist([{ id: 'id:2', path: '/Archive/Rock' }], [jazz, rock])).toEqual([rock, jazz]);
+  });
+
+  it('says a failed read once, at the top, and leaves out a section that has nothing to show', () => {
+    const reading = { failedReads: 0, suggestFailed: false, rootFailed: false, suggested: null, shortlisted: 0 };
+    expect(foldersView(reading)).toEqual({ failed: false, suggested: 'looking', tree: true });
+
+    // Neither list could be read: one message, and no empty sections under it.
+    expect(foldersView({ ...reading, failedReads: 2, suggestFailed: true, rootFailed: true })).toEqual({ failed: true, suggested: 'hidden', tree: false });
+
+    // The suggestions failed, but the folders rpm reads now are still listed under their heading.
+    expect(foldersView({ ...reading, failedReads: 1, suggestFailed: true, shortlisted: 1 })).toEqual({ failed: true, suggested: 'list', tree: true });
+
+    // A folder deep in the tree that could not be opened is said at the top too; the tree stays.
+    expect(foldersView({ ...reading, failedReads: 1, suggested: [], shortlisted: 0 })).toEqual({ failed: true, suggested: 'none', tree: true });
+    expect(foldersView({ ...reading, suggested: [jazz], shortlisted: 1 })).toEqual({ failed: false, suggested: 'list', tree: true });
   });
 
   it('asks before removing tracks, and only then', () => {

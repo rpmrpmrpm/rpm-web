@@ -316,6 +316,7 @@
 "Linked_LinkedAs": "Lié en tant que {0}",
 "Linked_LoadFailed": "Le stockage lié n'a pas pu être chargé.",
 "Linked_Looking": "Recherche des dossiers contenant de la musique",
+"Linked_NoDrive": "Ce compte n'a pas de {0}. Liez à nouveau et choisissez un autre compte.",
 "Linked_NoSuggestions": "Aucun dossier contenant de la musique trouvé. Choisissez-les ci-dessous.",
 "Linked_NotLinked": "Non lié",
 "Linked_PlayMissing": "Ce fichier n'est plus dans {0}.",

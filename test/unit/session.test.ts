@@ -298,9 +298,9 @@ describe('linked storage', () => {
     expect(await session.startStorage('onedrive')).toBeNull();
   });
 
-  it('finishStorage maps 409 and 410', async () => {
+  it('finishStorage maps 409 other-account and no-drive, and 410', async () => {
     let answer = json(200, { provider: 'dropbox', displayName: 'Ann', canWrite: false });
-    const { session, fetcher } = make((path) => (path === 'connections/dropbox/finish' ? answer : signedIn(path)));
+    const { session, fetcher } = make((path) => (path.endsWith('/finish') ? answer : signedIn(path)));
     await session.restore();
 
     expect(await session.finishStorage('dropbox', 's1', 'c1', true)).toEqual({ kind: 'linked' });
@@ -312,6 +312,9 @@ describe('linked storage', () => {
     // An account the provider gave no name for is still another account.
     answer = json(409, { reason: 'other-account', linkedAccount: null });
     expect(await session.finishStorage('dropbox', 's1', 'c1', false)).toEqual({ kind: 'other-account', linkedAccount: null });
+    // The account signed in to has no drive, so nothing was linked.
+    answer = json(409, { reason: 'no-drive', linkedAccount: null });
+    expect(await session.finishStorage('onedrive', 's1', 'c1', false)).toEqual({ kind: 'no-drive' });
     answer = json(410, { reason: 'expired' });
     expect(await session.finishStorage('dropbox', 's1', 'c1', false)).toEqual({ kind: 'expired' });
     answer = json(409, { reason: 'something-else' });

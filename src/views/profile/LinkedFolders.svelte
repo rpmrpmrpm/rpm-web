@@ -11,6 +11,10 @@
   // Save sends the whole list. When the change removes tracks from the library, it asks first, with the
   // number from the cloud.
   //
+  // A read that fails is said once, at the top of the window, with Try again, which runs every failed read
+  // again. A section whose read failed and that has nothing to show is left out. The footer says only what
+  // Save and the folder limit report.
+  //
   // What arrives on its own schedule: the suggestions, each level of the tree, the counts and the save.
   // Each changes only its own part of the window (suggested, levels, question). An answer that arrives
   // after the window closed is dropped (gone).
@@ -21,7 +25,7 @@
   import { icons } from '../../design/icons';
   import { providerName } from '../../library/linked';
   import { say, type Sentence } from '../../linked/card';
-  import { flatten, FolderChoice, MAX_FOLDERS, saveFolders, shortlist } from '../../linked/folders';
+  import { flatten, FolderChoice, foldersView, MAX_FOLDERS, saveFolders, shortlist } from '../../linked/folders';
   import { text } from '../../strings/loc';
   import Window from '../import/Window.svelte';
 
@@ -44,9 +48,11 @@
   let levels = $state.raw(new Map<string | null, DriveFolder[]>());
   let open = $state.raw(new Set<string>());
   let reading = $state.raw(new Set<string | null>());
-  // The reads that failed. Retry runs them again.
-  let failed: (() => Promise<void>)[] = [];
-  let failure = $state<{ said: string; retry: boolean } | null>(null);
+  let rootFailed = $state(false);
+  // The reads that failed. Try again runs them again.
+  let failed = $state.raw<(() => Promise<void>)[]>([]);
+  // What the footer says: the folder limit, or a save that failed.
+  let notice = $state<string | null>(null);
   let saving = $state(false);
   // The question Save asks before it removes tracks, and the answer it waits for.
   let question = $state.raw<{ said: Sentence; answer: (yes: boolean) => void } | null>(null);
@@ -59,6 +65,7 @@
 
   const listed = $derived(shortlist(account.folders, suggested ?? []));
   const rows = $derived(flatten(levels, open));
+  const view = $derived(foldersView({ failedReads: failed.length, suggestFailed, rootFailed, suggested, shortlisted: listed.length }));
 
   function adding<T>(set: ReadonlySet<T>, item: T): Set<T> {
     return new Set(set).add(item);
@@ -71,8 +78,7 @@
   }
 
   function readFailed(again: () => Promise<void>) {
-    failed.push(again);
-    failure = { said: text('Linked_FoldersFailed'), retry: true };
+    failed = [...failed, again];
   }
 
   async function readSuggested() {
@@ -91,13 +97,16 @@
   async function readLevel(parent: string | null) {
     if (reading.has(parent)) return;
     reading = adding(reading, parent);
+    if (parent === null) rootFailed = false;
     try {
       const read = await cloud.linkedFolders(account.provider, parent);
       if (!gone) levels = new Map(levels).set(parent, read);
     } catch {
       if (gone) return;
-      if (parent === null) readFailed(() => readLevel(null));
-      else {
+      if (parent === null) {
+        rootFailed = true;
+        readFailed(() => readLevel(null));
+      } else {
         open = without(open, parent);
         readFailed(() => openFolder(parent));
       }
@@ -116,11 +125,11 @@
     else void openFolder(folder.id);
   }
 
-  async function retry() {
-    failure = null;
+  // The reads run side by side, so a slow read of the suggestions does not hold back the tree.
+  function retry() {
     const again = failed;
     failed = [];
-    for (const read of again) await read();
+    for (const read of again) void read();
   }
 
   // box: the box that was clicked. A folder past MAX_FOLDERS is not ticked, and the box is unticked again
@@ -128,7 +137,7 @@
   function tick(folder: DriveFolder, box: HTMLInputElement) {
     if (!choice.set(folder, box.checked)) {
       box.checked = false;
-      failure = { said: text('Linked_FolderLimit', MAX_FOLDERS), retry: false };
+      notice = text('Linked_FolderLimit', MAX_FOLDERS);
     }
     changes++;
   }
@@ -141,12 +150,12 @@
 
   async function save() {
     saving = true;
-    failure = null;
+    notice = null;
     const end = await saveFolders(account, choice, cloud, (said) => new Promise<boolean>((answer) => (question = { said, answer })));
     saving = false;
     if (gone) return;
     if (end === 'saved') onClose(true);
-    else if (end === 'failed') failure = { said: text('Linked_SaveFailed'), retry: false };
+    else if (end === 'failed') notice = text('Linked_SaveFailed');
   }
 
   void readSuggested();
@@ -155,59 +164,64 @@
 
 <Window title={text('Linked_FoldersTitle', name)} glyph={icons.folderClosed} minWidth={480} maxWidth={820} minHeight={420} openHeight={600} onClose={() => onClose(false)}>
   <div class="picker">
+    <!-- An error is said as an error, never as "no folders found". -->
+    {#if view.failed}
+      <div class="failed" role="alert">
+        <p class="error">{text('Linked_FoldersFailed')}</p>
+        <button class="glass-button" onclick={retry}><i class="icon">{icons.refresh}</i>{text('Linked_Retry')}</button>
+      </div>
+    {/if}
     <p class="dim">{text('Linked_FoldersIntro')}</p>
 
-    <h5>{text('Linked_Suggested')}</h5>
-    {#if listed.length}
-      <ul class="folders">
-        {#each listed as folder (folder.id)}
-          <li>
+    {#if view.suggested !== 'hidden'}
+      <h5>{text('Linked_Suggested')}</h5>
+      {#if listed.length}
+        <ul class="folders">
+          {#each listed as folder (folder.id)}
+            <li>
+              <label class="box"
+                ><input type="checkbox" checked={ticked(folder.id)} onchange={(event) => tick(folder, event.currentTarget)} /><span>{folder.path}</span></label
+              >
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if view.suggested === 'looking'}
+        <p class="dim">{text('Linked_Looking')}</p>
+      {:else if view.suggested === 'none'}
+        <p class="dim">{text('Linked_NoSuggestions')}</p>
+      {/if}
+    {/if}
+
+    {#if view.tree}
+      <h5>{text('Linked_AllFolders')}</h5>
+      <ul class="folders tree">
+        {#each rows as row (row.folder.id)}
+          {@const empty = levels.get(row.folder.id)?.length === 0}
+          <li style:padding-left="{row.depth * 22}px">
+            <button
+              class="opener"
+              class:empty
+              disabled={empty || reading.has(row.folder.id)}
+              aria-expanded={row.open}
+              aria-label={text(row.open ? 'Playlists_Collapse' : 'Playlists_Expand')}
+              title={text(row.open ? 'Playlists_Collapse' : 'Playlists_Expand')}
+              onclick={() => toggle(row.folder)}><i class="icon chevron" class:open={row.open}>{icons.forward}</i></button
+            >
             <label class="box"
-              ><input type="checkbox" checked={ticked(folder.id)} onchange={(event) => tick(folder, event.currentTarget)} /><span>{folder.path}</span></label
+              ><input type="checkbox" checked={ticked(row.folder.id)} onchange={(event) => tick(row.folder, event.currentTarget)} /><span>{row.folder.name}</span></label
             >
           </li>
         {/each}
       </ul>
     {/if}
-    <!-- An error is said as an error, never as "no folders found". -->
-    {#if suggestFailed}
-      <p class="error">{text('Linked_FoldersFailed')}</p>
-    {:else if suggested === null}
-      <p class="dim">{text('Linked_Looking')}</p>
-    {:else if suggested.length === 0}
-      <p class="dim">{text('Linked_NoSuggestions')}</p>
-    {/if}
-
-    <h5>{text('Linked_AllFolders')}</h5>
-    <ul class="folders tree">
-      {#each rows as row (row.folder.id)}
-        {@const empty = levels.get(row.folder.id)?.length === 0}
-        <li style:padding-left="{row.depth * 22}px">
-          <button
-            class="opener"
-            class:empty
-            disabled={empty || reading.has(row.folder.id)}
-            aria-expanded={row.open}
-            aria-label={text(row.open ? 'Playlists_Collapse' : 'Playlists_Expand')}
-            title={text(row.open ? 'Playlists_Collapse' : 'Playlists_Expand')}
-            onclick={() => toggle(row.folder)}><i class="icon chevron" class:open={row.open}>{icons.forward}</i></button
-          >
-          <label class="box"
-            ><input type="checkbox" checked={ticked(row.folder.id)} onchange={(event) => tick(row.folder, event.currentTarget)} /><span>{row.folder.name}</span></label
-          >
-        </li>
-      {/each}
-    </ul>
   </div>
 
   {#snippet leading()}
     {#if question}
       <p class="said">{say(question.said)}</p>
-    {:else if failure}
-      <p class="error" role="alert">{failure.said}</p>
-      {#if failure.retry}
-        <button class="glass-button" onclick={retry}><i class="icon">{icons.refresh}</i>{text('Linked_Retry')}</button>
-      {/if}
+    {:else if notice}
+      <p class="error" role="alert">{notice}</p>
     {/if}
   {/snippet}
 
@@ -242,6 +256,14 @@
   .error {
     color: var(--error);
     font-size: 12px;
+  }
+
+  .failed {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
   }
 
   .said {
