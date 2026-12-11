@@ -284,6 +284,15 @@ describe('the folders that are ticked', () => {
       ['b', 0, false],
     ]);
   });
+
+  it('shows a folder that is listed twice, or inside itself, once', () => {
+    const a = { id: 'a', path: '/A', name: 'A' };
+    const levels = new Map<string | null, DriveFolder[]>([
+      [null, [a, a]],
+      ['a', [a, { id: 'a1', path: '/A/1', name: '1' }]],
+    ]);
+    expect(flatten(levels, new Set(['a'])).map((row) => row.folder.id)).toEqual(['a', 'a1']);
+  });
 });
 
 describe('saving the folders', () => {

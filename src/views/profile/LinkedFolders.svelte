@@ -36,7 +36,7 @@
   import { brandOf } from '../../linked/brand';
   import { say, type Sentence } from '../../linked/card';
   import { flatten, FolderChoice, foldersView, MAX_FOLDERS, saveFolders, shortlist } from '../../linked/folders';
-  import { chosenFolder, footerTotal, rowCount, totalText, type Tally } from '../../linked/picker';
+  import { chosenFolder, footerTotal, limiter, rowCount, totalText, type Tally } from '../../linked/picker';
   import { text } from '../../strings/loc';
   import Window from '../import/Window.svelte';
   import FolderContents from './FolderContents.svelte';
@@ -90,10 +90,7 @@
   const rootFailed = $derived(contents.get(null) === 'failed');
   const failedReads = $derived((suggestFailed ? 1 : 0) + (rootFailed ? 1 : 0) + openFailed.size);
   const view = $derived(foldersView({ failedReads, suggestFailed, rootFailed, suggested, shortlisted: listed.length }));
-  const chosen = $derived.by(() => {
-    void changes;
-    return chosenFolder(picked, choice.ticked, suggested);
-  });
+  const chosen = $derived(chosenFolder(picked, account, suggested));
   const total = $derived.by(() => {
     void changes;
     return footerTotal(choice.ticked, tallies);
@@ -120,9 +117,12 @@
     }
   }
 
-  // Reads what is in folder id, or in the root for null. A folder opened in the tree whose read fails is
-  // closed, and said at the top unless the right pane shows it and says it there.
+  // Reads what is in folder id, or in the root for null, unless it is read or being read: two Try again
+  // buttons for one folder start one read. A folder opened in the tree whose read fails is closed, and said
+  // at the top unless the right pane shows it and says it there.
   async function read(id: string | null) {
+    const known = contents.get(id);
+    if (known === 'reading' || typeof known === 'object') return;
     contents = new Map(contents).set(id, 'reading');
     try {
       const answer = await cloud.folderContents(account.provider, id);
@@ -144,8 +144,7 @@
   function openFolder(id: string) {
     open = adding(open, id);
     openFailed = without(openFailed, id);
-    const known = contents.get(id);
-    if (known === undefined || known === 'failed') void read(id);
+    void read(id);
   }
 
   function toggle(folder: DriveFolder) {
@@ -178,11 +177,14 @@
     for (const folder of open) if (!contents.has(folder)) void read(folder);
   });
 
+  // A few counts at a time; the others show as counting until their turn.
+  const counting = limiter(4);
+
   async function count(folder: { id: string; path: string }) {
     tallies = new Map(tallies).set(folder.id, 'counting');
     let tally: Tally;
     try {
-      tally = await cloud.folderTally(account.provider, folder);
+      tally = await counting(() => (gone ? Promise.reject(new Error('closed')) : cloud.folderTally(account.provider, folder)));
     } catch {
       tally = 'failed';
     }
@@ -275,10 +277,22 @@
   </div>
 {/snippet}
 
-<Window title={name} tint={brand.head} minWidth={640} maxWidth={980} minHeight={480} openHeight={640} onClose={() => onClose(false)}>
-  {#snippet mark()}
-    {#if brand.logo}<img class="logo" src={brand.logo} alt="" />{/if}
-  {/snippet}
+<!-- A provider without a logo has the folder glyph, as other windows do, and no empty place for a logo. -->
+{#snippet logo()}
+  <img class="logo" src={brand.logo} alt="" />
+{/snippet}
+
+<Window
+  title={name}
+  tint={brand.head}
+  mark={brand.logo ? logo : undefined}
+  glyph={brand.logo ? undefined : icons.folderClosed}
+  minWidth={640}
+  maxWidth={980}
+  minHeight={480}
+  openHeight={640}
+  onClose={() => onClose(false)}
+>
   {#snippet trailing()}
     <div class="who">
       {#if account.accountName}<b>{account.accountName}</b>{/if}

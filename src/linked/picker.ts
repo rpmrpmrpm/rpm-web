@@ -2,7 +2,7 @@
 // ticked folders at the foot, the count on a ticked row, the line under the chosen folder's name, and which
 // folder the right pane shows. The same rules are in the desktop's LinkedPickerText; change both.
 
-import type { DriveContents, DriveFolder, LinkedFolder } from '../api/wire';
+import type { DriveContents, DriveFolder, LinkedFolder, LinkedSourceEntry } from '../api/wire';
 import { currentLanguage } from '../strings/loc';
 import { sentence, type Sentence } from './card';
 
@@ -81,12 +81,14 @@ export function nameOf(path: string): string {
   return trimmed.slice(trimmed.lastIndexOf('/') + 1) || path;
 }
 
-// The folder the right pane shows: the one the person chose, else the first ticked folder, else the first
-// suggested one. null is the root of the drive. It is worked out each time from what is known, so it does
-// not matter which read arrives first.
-export function chosenFolder(picked: DriveFolder | null, ticked: readonly LinkedFolder[], suggested: readonly DriveFolder[] | null): DriveFolder | null {
+// The folder the right pane shows: the one the person chose, else the first folder saved for the account,
+// else the first suggested one. null is the root of the drive. It is worked out each time from what is
+// known, so it does not matter which read arrives first. It takes the saved folders from the account, which
+// do not change while the window is open, and not the ticks: ticking a folder in the pane must not move the
+// pane into it.
+export function chosenFolder(picked: DriveFolder | null, account: LinkedSourceEntry, suggested: readonly DriveFolder[] | null): DriveFolder | null {
   if (picked) return picked;
-  const first = ticked[0];
+  const first = account.folders[0];
   if (first) return { id: first.id, path: first.path, name: nameOf(first.path) };
   return suggested?.[0] ?? null;
 }
@@ -104,4 +106,24 @@ export function summaryLine(contents: DriveContents, parentName: string | null):
     if (bytes > 0) pieces.push(bytesText(bytes));
   }
   return pieces;
+}
+
+// Runs at most size of the tasks it is given at once; the others wait their turn in the order they came.
+// The picker counts every ticked folder, and up to MAX_FOLDERS at once would make the provider refuse
+// some of them.
+export function limiter(size: number): <T>(task: () => Promise<T>) => Promise<T> {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    if (running >= size) await new Promise<void>((turn) => waiting.push(turn));
+    else running++;
+    try {
+      return await task();
+    } finally {
+      // The place passes to the next task in line, or is given back.
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
 }

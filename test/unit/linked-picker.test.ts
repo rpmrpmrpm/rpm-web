@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { readDriveContents, readFolderTally, type DriveContents, type LinkedFolder } from '../../src/api/wire';
+import { readDriveContents, readFolderTally, type DriveContents, type LinkedFolder, type LinkedSourceEntry } from '../../src/api/wire';
 import { sentence } from '../../src/linked/card';
 import { brandOf } from '../../src/linked/brand';
-import { bytesText, chosenFolder, footerTotal, rowCount, summaryLine, totalText, type Tally } from '../../src/linked/picker';
+import { bytesText, chosenFolder, footerTotal, limiter, rowCount, summaryLine, totalText, type Tally } from '../../src/linked/picker';
 
 const folder = (id: string, path: string): LinkedFolder => ({ id, path });
 
@@ -75,16 +75,68 @@ describe('sizes', () => {
 });
 
 describe('the folder the right pane shows', () => {
-  const ticked = [folder('t1', '/Music/OutKast')];
+  const saved = (...folders: LinkedFolder[]): LinkedSourceEntry => ({
+    provider: 'onedrive',
+    state: 'linked',
+    accountName: null,
+    canWrite: false,
+    folders,
+    trackCount: 0,
+    missingCount: 0,
+    scanning: false,
+    lastScanAt: 0,
+    lastScanResult: null,
+  });
   const suggested = [{ id: 's1', path: '/Vinyl rips', name: 'Vinyl rips' }];
   const picked = { id: 'p', path: '/Photos', name: 'Photos' };
 
-  it('is the one the person chose, else the first ticked, else the first suggested, else the root', () => {
-    expect(chosenFolder(picked, ticked, suggested)).toEqual(picked);
-    expect(chosenFolder(null, ticked, suggested)).toEqual({ id: 't1', path: '/Music/OutKast', name: 'OutKast' });
-    expect(chosenFolder(null, [], suggested)).toEqual(suggested[0]);
-    expect(chosenFolder(null, [], null)).toBeNull();
-    expect(chosenFolder(null, [], [])).toBeNull();
+  // The folders saved when the window opened, not the ticks: ticking a folder in the pane must not move
+  // the pane into it.
+  it('is the one the person chose, else the first saved, else the first suggested, else the root', () => {
+    expect(chosenFolder(picked, saved(folder('t1', '/Music/OutKast')), suggested)).toEqual(picked);
+    expect(chosenFolder(null, saved(folder('t1', '/Music/OutKast')), suggested)).toEqual({ id: 't1', path: '/Music/OutKast', name: 'OutKast' });
+    expect(chosenFolder(null, saved(), suggested)).toEqual(suggested[0]);
+    expect(chosenFolder(null, saved(), null)).toBeNull();
+    expect(chosenFolder(null, saved(), [])).toBeNull();
+  });
+});
+
+describe('counting several folders', () => {
+  it('runs at most the given number of counts at once, the others in the order they came', async () => {
+    const run = limiter(2);
+    let running = 0;
+    let most = 0;
+    const started: number[] = [];
+    const finish: (() => void)[] = [];
+    const counts = [0, 1, 2, 3, 4].map((n) =>
+      run(async () => {
+        started.push(n);
+        most = Math.max(most, ++running);
+        await new Promise<void>((done) => finish.push(done));
+        running--;
+        return n;
+      }),
+    );
+    const settle = () => new Promise((done) => setTimeout(done, 0));
+    await settle();
+    expect(started).toEqual([0, 1]);
+    while (finish.length > 0) {
+      finish.shift()!();
+      await settle();
+    }
+    expect(await Promise.all(counts)).toEqual([0, 1, 2, 3, 4]);
+    expect(started).toEqual([0, 1, 2, 3, 4]);
+    expect(most).toBe(2);
+  });
+
+  it('lets the next count start when one fails', async () => {
+    const run = limiter(1);
+    const failed = run(async () => {
+      throw new Error('down');
+    });
+    const next = run(async () => 'counted');
+    await expect(failed).rejects.toThrow('down');
+    await expect(next).resolves.toBe('counted');
   });
 });
 

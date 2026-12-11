@@ -141,8 +141,12 @@ export interface FolderRow {
 // under it.
 export function flatten(levels: ReadonlyMap<string | null, readonly DriveFolder[]>, open: ReadonlySet<string>): FolderRow[] {
   const rows: FolderRow[] = [];
+  // A folder that is listed twice, or inside itself, is shown once: the rows are keyed by folder id.
+  const seen = new Set<string>();
   const walk = (parent: string | null, depth: number) => {
     for (const folder of levels.get(parent) ?? []) {
+      if (seen.has(folder.id)) continue;
+      seen.add(folder.id);
       const opened = open.has(folder.id);
       rows.push({ folder, depth, open: opened });
       if (opened) walk(folder.id, depth + 1);
