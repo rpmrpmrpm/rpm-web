@@ -114,7 +114,7 @@ async function linkedRoutes(page, list) {
 test('the cloud page lists linked storage, and the folders open over Settings', async () => {
   const { page, problems, close } = await open();
   const dropbox = { provider: 'dropbox', state: 'linked', accountName: 'Ann', folders: [{ id: 'id:1', path: '/Music' }], trackCount: 12, scanning: false };
-  await linkedRoutes(page, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sources: [dropbox] }) }));
+  await linkedRoutes(page, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sources: [dropbox], access: 'allowed' }) }));
 
   await settings(page, 'Cloud');
   await page.waitForSelector('text=Linked as Ann');
@@ -152,7 +152,7 @@ test('the folder picker ticks no folder past the limit of the cloud', async () =
   const { page, problems, close } = await open();
   const folders = Array.from({ length: 50 }, (_, i) => ({ id: `id:f${i}`, path: `/F${i}` }));
   const dropbox = { provider: 'dropbox', state: 'linked', accountName: 'Ann', folders, trackCount: 12, scanning: false };
-  await linkedRoutes(page, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sources: [dropbox] }) }));
+  await linkedRoutes(page, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sources: [dropbox], access: 'allowed' }) }));
 
   await settings(page, 'Cloud');
   await page.click('.accounts li >> nth=0 >> button:has-text("Folders")');
@@ -168,10 +168,30 @@ test('the folder picker ticks no folder past the limit of the cloud', async () =
 
 test('a linked storage list that cannot be read is an error, not "not linked"', async () => {
   const { page, problems, close } = await open();
-  await linkedRoutes(page, (route) => route.fulfill({ status: 403, contentType: 'application/json', body: '{}' }));
+  // First read: refused. Second read: allowed, with a scan running, so the card reads the list again.
+  // Every read after that: refused.
+  const dropbox = { provider: 'dropbox', state: 'linked', accountName: 'Ann', folders: [{ id: 'id:1', path: '/Music' }], trackCount: 12, scanning: true };
+  let reads = 0;
+  await linkedRoutes(page, (route) =>
+    ++reads === 2
+      ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sources: [dropbox], access: 'allowed' }) })
+      : route.fulfill({ status: 403, contentType: 'application/json', body: '{}' }),
+  );
 
+  // A list that cannot be read never shows the card to an account that was not shown it.
+  const refused = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/cloud/linked');
   await settings(page, 'Cloud');
-  await page.waitForSelector('text=Linked storage could not be loaded.');
+  await refused;
+  await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+  assert.equal(reads, 1);
+  assert.equal(await page.$('.accounts'), null);
+  assert.equal(await page.$('text=Linked storage could not be loaded.'), null);
+
+  // Shown once, a list that then cannot be read says so, with Try again.
+  await page.click('[role=tab]:has-text("Display")');
+  await page.click('[role=tab]:has-text("Cloud")');
+  await page.waitForSelector('text=Linked as Ann');
+  await page.waitForSelector('text=Linked storage could not be loaded.', { timeout: 12000 });
   assert.equal(await page.$('text=Not linked'), null);
   assert.ok(await page.$('.card button:has-text("Try again")'));
   assert.deepEqual(problems, []);
