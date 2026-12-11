@@ -2,13 +2,14 @@
 // at a time, so a render finishes before a stop is read.
 
 // @ts-expect-error chain.js is plain JavaScript, shared with the tests that run in Node.
-import { Chain, FileSource, UrlSource } from './chain.js';
+import { Chain, UrlSource } from './chain.js';
 
 export interface WorkerTrack {
   id: string;
   name: string;
-  url?: string;
-  file?: File;
+  url: string;
+  // The size of the file in bytes, or null when the API does not say. See UrlSource.
+  size: number | null;
   gain: number;
   startAt?: number;
 }
@@ -93,7 +94,7 @@ const handlers = {
   },
 
   add({ track, first }: { track: WorkerTrack; first: boolean }) {
-    const entry = { ...track, makeSource: track.file || track.url ? () => (track.file ? new FileSource(track.file) : new UrlSource(track.url)) : undefined };
+    const entry = { ...track, makeSource: () => new UrlSource(track.url, track.size) };
     if (first) chain.addFirst(entry);
     else chain.add(entry);
   },

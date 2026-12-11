@@ -67,15 +67,21 @@ export class FileSource extends PositionedSource {
 
 // A URL read by range in a worker. The request blocks the worker and nothing else. Blocks are kept so
 // the small reads and seeks of a demuxer do not each cost a request.
+//
+// knownSize is the size of the file in bytes, from the API, or null. It is needed when the host answers
+// a range but does not let the page read Content-Range (the header is not in Access-Control-Expose-Headers,
+// as on OneDrive). The browser then returns null for that header, and without knownSize the size of the
+// file cannot be known.
 export class UrlSource extends PositionedSource {
   static BLOCK = 256 * 1024;
   static BLOCKS_KEPT = 16;
 
   blocks = new Map();
 
-  constructor(url) {
+  constructor(url, knownSize) {
     super();
     this.url = url;
+    this.knownSize = knownSize;
     const first = this.block(0);
     this.size = first.total;
   }
@@ -96,14 +102,17 @@ export class UrlSource extends PositionedSource {
     request.send();
     if (request.status !== 206 && request.status !== 200) throw new Error(`HTTP ${request.status}`);
 
-    const range = request.getResponseHeader('Content-Range');
     const bytes = new Uint8Array(request.response);
-    const block = { bytes, total: range ? Number(range.split('/')[1]) : bytes.length };
-
-    if (!range) {
-      this.whole = block;
-      return block;
+    if (request.status === 200) {
+      this.whole = { bytes, total: bytes.length };
+      return this.whole;
     }
+
+    // A 206 is one part of the file. Taking that part as the whole file would end the track after one block.
+    const range = request.getResponseHeader('Content-Range');
+    const total = range ? Number(range.split('/')[1]) : this.knownSize;
+    if (!total) throw new Error('The host sent part of the file and the size of the file is not known.');
+    const block = { bytes, total };
 
     if (this.blocks.size >= UrlSource.BLOCKS_KEPT) this.blocks.delete(this.blocks.keys().next().value);
     this.blocks.set(index, block);

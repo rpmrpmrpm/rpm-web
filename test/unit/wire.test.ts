@@ -44,6 +44,13 @@ describe('the wire shapes', () => {
     expect(readStream({ url: 'https://x' }).expiresInSeconds).toBe(0);
   });
 
+  it('stream keeps the file size of a linked track, and null when the API does not say', () => {
+    expect(readStream({ url: 'https://content.example/f', sizeBytes: 14286405 }).sizeBytes).toBe(14286405);
+    expect(readStream({ url: 'https://x', sizeBytes: null }).sizeBytes).toBeNull();
+    expect(readStream({ url: 'https://x' }).sizeBytes).toBeNull();
+    expect(readStream({ url: 'https://x', sizeBytes: 0 }).sizeBytes).toBeNull();
+  });
+
   it('refuses a row with no id, because a row with no id cannot be played or listed', () => {
     expect(() => readTrack({ title: 'x' })).toThrow(ApiError);
   });

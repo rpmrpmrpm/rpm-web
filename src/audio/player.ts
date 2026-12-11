@@ -206,10 +206,10 @@ export class Player {
     return this.cloud.stream(row.track.rpmId, this.kilobits, signal);
   }
 
-  private entryOf(row: QueueRow, url?: string, startAt?: number): WorkerTrack {
+  private entryOf(row: QueueRow, signed: CloudStream, startAt?: number): WorkerTrack {
     const id = `entry-${this.nextEntry++}`;
     this.entries.set(id, row);
-    return { id, name: name(row.track), url, gain: this.gainOf(row.track), startAt };
+    return { id, name: name(row.track), url: signed.url, size: signed.sizeBytes, gain: this.gainOf(row.track), startAt };
   }
 
   // Plays these tracks from this position. Runs inside the key press up to the first await, because a
@@ -320,7 +320,7 @@ export class Player {
       }
       if (!attempt.isLive) return;
 
-      const entry = this.entryOf(row, signed.url, startAt);
+      const entry = this.entryOf(row, signed, startAt);
       if (opening) this.stream.add(entry);
       else this.stream.replace([entry]);
     } finally {
@@ -383,11 +383,11 @@ export class Player {
 
       if (signed.live) {
         void this.cloud.requestRendition([row.track.rpmId], signed.kilobits).catch(() => {});
-        this.waitingLive = { row, position, url: signed.url };
+        this.waitingLive = { row, position, signed };
         return;
       }
       this.tail = position;
-      this.stream.add(this.entryOf(row, signed.url));
+      this.stream.add(this.entryOf(row, signed));
     } catch (error) {
       // A refused linked track does not play until the person acts (signs in again, or the file comes
       // back). It is passed over with a message, and the track after it is signed. Any other failure is
@@ -406,14 +406,14 @@ export class Player {
     if (passed) await this.handAfterTail();
   }
 
-  private waitingLive: { row: QueueRow; position: number; url: string } | null = null;
+  private waitingLive: { row: QueueRow; position: number; signed: CloudStream } | null = null;
 
   private async onDrained() {
     const waiting = this.waitingLive;
     if (waiting) {
       this.waitingLive = null;
       this.tail = waiting.position;
-      this.stream.add(this.entryOf(waiting.row, waiting.url));
+      this.stream.add(this.entryOf(waiting.row, waiting.signed));
       return;
     }
     // Ran dry while the pressed track or the next one is being signed: it is on its way, and the stream goes on
@@ -433,7 +433,7 @@ export class Player {
     if (this.retries.mayRetry(row.track.rpmId)) {
       try {
         const signed = await this.sign(row);
-        this.stream.add(this.entryOf(row, signed.url, failure.at), true);
+        this.stream.add(this.entryOf(row, signed, failure.at), true);
         return;
       } catch (error) {
         // Falls through to moving on. A refusal is an answer about the file or the account, so it is said

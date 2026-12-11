@@ -82,6 +82,9 @@ export interface CloudStream {
   live: boolean;
   // How long the address may be used, in seconds. 0 when the API does not say.
   expiresInSeconds: number;
+  // The size of the file in bytes, for a linked track. Some hosts do not let the page read Content-Range,
+  // and the player needs the size to read the file by range. Null when the API does not say.
+  sizeBytes: number | null;
 }
 
 function record(raw: unknown, what: string): Record<string, unknown> {
@@ -140,6 +143,7 @@ export function readStream(raw: unknown): CloudStream {
     kilobits: number(stream.kilobits),
     live: stream.live === true,
     expiresInSeconds: number(stream.expiresInSeconds),
+    sizeBytes: typeof stream.sizeBytes === 'number' && stream.sizeBytes > 0 ? stream.sizeBytes : null,
   };
 }
 
