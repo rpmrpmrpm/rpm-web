@@ -434,19 +434,28 @@ describe('the storage stop', () => {
     await session.restore();
     const told = vi.fn();
     session.onChange(told);
-    expect(await session.changeStop('gb250')).toEqual({ kind: 'up', stop: 'gb250' });
+    expect(await session.changeStop('gb250', true)).toEqual({ kind: 'up', stop: 'gb250' });
     const call = fetcher.mock.calls.find(([url]) => String(url).endsWith('supporter/change'));
     expect(call?.[1]?.method).toBe('POST');
     expect((call?.[1]?.headers as Record<string, string>).Authorization).toBe('Bearer token');
-    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ stop: 'gb250' });
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ stop: 'gb250', up: true });
     expect(session.user?.storageStop).toBe('gb250');
     expect(told).toHaveBeenCalled();
+  });
+
+  it('says whether the change was shown as charged today', async () => {
+    // The server never charges a change the app showed as free.
+    const { session, fetcher } = make(changing(() => json(200, { stop: 'gb250', up: false, keepsUntil: 1_800_000_000 }), { value: 'gb100' }));
+    await session.restore();
+    await session.changeStop('gb250', false);
+    const call = fetcher.mock.calls.find(([url]) => String(url).endsWith('supporter/change'));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ stop: 'gb250', up: false });
   });
 
   it('says when the card was declined', async () => {
     const { session } = make(changing(() => json(402), { value: 'gb100' }));
     await session.restore();
-    expect(await session.changeStop('unlimited')).toEqual({ kind: 'declined' });
+    expect(await session.changeStop('unlimited', true)).toEqual({ kind: 'declined' });
     expect(session.user?.storageStop).toBe('gb100');
   });
 
@@ -456,7 +465,7 @@ describe('the storage stop', () => {
       return signedIn(path);
     });
     await session.restore();
-    expect(await session.changeStop('gb250')).toEqual({ kind: 'failed' });
+    expect(await session.changeStop('gb250', true)).toEqual({ kind: 'failed' });
   });
 
   it('keeps the change when the account cannot be read again afterwards', async () => {
@@ -467,7 +476,7 @@ describe('the storage stop', () => {
       return signedIn(path);
     });
     await session.restore();
-    expect(await session.changeStop('gb100')).toEqual({ kind: 'down', stop: 'gb100', keepsUntil: 1_800_000_000 });
+    expect(await session.changeStop('gb100', false)).toEqual({ kind: 'down', stop: 'gb100', keepsUntil: 1_800_000_000 });
     expect(session.state).toBe('signed-in');
     expect(session.user?.storageStop).toBe('unlimited');
   });

@@ -43,8 +43,9 @@
   async function change(stop: PaidStop) {
     busy = true;
     problem = '';
-    const result = await session.changeStop(stop);
+    const result = await session.changeStop(stop, up);
     if (result.kind === 'up') done = { stop, line: text('Supporter_ChangedUp', text(stopName(result.stop))) };
+    else if (result.kind === 'same') done = { stop, line: text('Supporter_ChangeAlready', text(stopName(stop))) };
     else if (result.kind === 'down') done = { stop, line: text('Supporter_ChangedDown', day(result.keepsUntil), text(stopName(result.stop))) };
     else if (result.kind === 'declined') problem = text('Supporter_ChangeDeclined');
     else if (result.kind === 'none') problem = text('Supporter_NoSubscription');

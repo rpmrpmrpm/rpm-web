@@ -277,12 +277,16 @@ export class Session implements TokenSource {
   // Moves the account's Stripe subscription to another paid stop, without leaving the app. A move up is paid
   // now. After a change the account is read again, so the stop shown is the service's. A failed read keeps
   // the account as it was: the change is made, and the next read shows it.
-  async changeStop(stop: PaidStop): Promise<StopChange> {
+  /**
+   * Moves the Stripe subscription to another paid stop. `up` is whether the slider showed that the change is
+   * charged today; the server never charges a change shown as free.
+   */
+  async changeStop(stop: PaidStop, up: boolean): Promise<StopChange> {
     let change: StopChange;
     try {
       const token = await this.accessToken();
       if (!token) return { kind: 'failed' };
-      change = await readChange(await this.post('supporter/change', { stop }, { Authorization: `Bearer ${token}` }));
+      change = await readChange(await this.post('supporter/change', { stop, up }, { Authorization: `Bearer ${token}` }));
     } catch {
       return { kind: 'failed' };
     }
