@@ -110,12 +110,6 @@ export class CloudClient {
     return this.api.json('cloud/linked', readLinked);
   }
 
-  // The folders in a folder of linked storage. parentId null is the root of the drive.
-  linkedFolders(provider: string, parentId: string | null): Promise<DriveFolder[]> {
-    const parent = parentId === null ? '' : `?parent=${encodeURIComponent(parentId)}`;
-    return this.api.json(`cloud/linked/${encodeURIComponent(provider)}/folders${parent}`, readDriveFolders);
-  }
-
   // What is directly in a folder of linked storage: its folders, its audio files and its cover. parentId
   // null is the root of the drive.
   folderContents(provider: string, parentId: string | null): Promise<DriveContents> {

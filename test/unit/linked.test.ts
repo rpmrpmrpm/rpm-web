@@ -346,16 +346,23 @@ describe('the linked storage routes', () => {
   });
 
   it('opens a folder by its id, and the root with none', async () => {
-    const { cloud, calls } = recording({ folders: [{ id: 'a', path: '/A', name: 'A' }] });
-    expect(await cloud.linkedFolders('onedrive', 'id:1/2&3')).toEqual([{ id: 'a', path: '/A', name: 'A' }]);
-    await cloud.linkedFolders('onedrive', null);
+    const { cloud, calls } = recording({ folders: [{ id: 'a', path: '/A', name: 'A' }], files: [], cover: null });
+    expect((await cloud.folderContents('onedrive', 'id:1/2&3')).folders).toEqual([{ id: 'a', path: '/A', name: 'A' }]);
+    await cloud.folderContents('onedrive', null);
     await cloud.suggestFolders('dropbox');
 
     expect(calls.map((call) => call.path)).toEqual([
-      'cloud/linked/onedrive/folders?parent=id%3A1%2F2%263',
-      'cloud/linked/onedrive/folders',
+      'cloud/linked/onedrive/folders/contents?parent=id%3A1%2F2%263',
+      'cloud/linked/onedrive/folders/contents',
       'cloud/linked/dropbox/suggest',
     ]);
+  });
+
+  it('counts a folder by its id and its path', async () => {
+    const { cloud, calls } = recording({ tracks: 2, bytes: 9, complete: true });
+    expect(await cloud.folderTally('dropbox', { id: 'id:1', path: '/Rock & Roll' })).toEqual({ tracks: 2, bytes: 9, complete: true });
+
+    expect(calls[0]?.path).toBe('cloud/linked/dropbox/folders/tally?id=id%3A1&path=%2FRock%20%26%20Roll');
   });
 
   it('saves the folders whole, and unlinks', async () => {

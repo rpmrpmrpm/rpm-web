@@ -22,6 +22,9 @@
     leading,
     footnote,
     banner,
+    tint,
+    mark,
+    trailing,
   }: {
     title: string;
     glyph?: string;
@@ -37,6 +40,12 @@
     footnote?: Snippet;
     // A band across the whole window under the title, for what must be read before the form is filled in.
     banner?: Snippet;
+    // A CSS image laid over the vinyl band, such as a provider's colour.
+    tint?: string;
+    // A logo at the left of the band, in place of the glyph.
+    mark?: Snippet;
+    // Text at the right of the band, such as the account a window is about.
+    trailing?: Snippet;
   } = $props();
 
   // The title fills a box 92 high, as a Viewbox does. Thiamine's line is 0.4875 of its size, so that is this size.
@@ -101,9 +110,10 @@
 
 <div class="veil" data-window use:atRoot role="presentation" onpointerdown={(event) => event.target === event.currentTarget && onClose()}>
   <div class="window" style:--width="{width}px" style:--height="{height}px" role="dialog" aria-modal="true" aria-label={title}>
-    <header style:background-image="url({vinyl})">
-      {#if glyph}<i class="icon mark">{glyph}</i>{/if}
+    <header style:background-image={tint ? `${tint}, url(${vinyl})` : `url(${vinyl})`} class:marked={!!mark} class:trailed={!!trailing}>
+      {#if mark}<div class="logo">{@render mark()}</div>{:else if glyph}<i class="icon mark">{glyph}</i>{/if}
       <div class="title"><h2 bind:this={heading}>{title.toLowerCase()}</h2></div>
+      {#if trailing}<div class="trailing">{@render trailing()}</div>{/if}
       {#if !footer}<button class="key" title={text('Common_Cancel')} aria-label={text('Common_Cancel')} onclick={onClose}><i class="icon">{icons.close}</i></button>{/if}
     </header>
     {@render banner?.()}
@@ -169,6 +179,35 @@
     line-height: 80px;
     pointer-events: none;
     text-align: center;
+  }
+
+  /* The logo stands in a box of 70 by 60 at the left of the band, and the title starts after it. */
+  header.marked {
+    padding-left: 112px;
+  }
+
+  header.trailed {
+    padding-right: 22px;
+  }
+
+  .logo {
+    position: absolute;
+    top: 50%;
+    left: 22px;
+    display: grid;
+    place-items: center;
+    width: 70px;
+    height: 60px;
+    transform: translateY(-50%);
+    filter: drop-shadow(0 4px 14px rgb(0 0 0 / 0.45));
+  }
+
+  .trailing {
+    flex: none;
+    align-self: center;
+    max-width: 45%;
+    margin-left: 16px;
+    text-align: right;
   }
 
   .title {

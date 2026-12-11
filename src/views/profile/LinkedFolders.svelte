@@ -1,57 +1,78 @@
 <script lang="ts">
-  // Chooses the folders rpm reads in a linked Dropbox or OneDrive, as the desktop's picker does.
+  // Chooses the folders rpm reads in a linked Dropbox or OneDrive, as the desktop's picker does. The window
+  // carries the provider's logo and colour.
   //
-  // The top list holds the folders rpm reads now, then the folders the cloud suggests because they hold
-  // music. The suggestions can take 10 seconds on OneDrive, so they arrive after the window opens. Below is
-  // the whole drive as a tree that reads one level each time a folder is opened.
+  // The left pane holds the folders rpm reads now, then the folders the cloud suggests because they hold
+  // music (these can take 10 seconds on OneDrive), then the whole drive as a tree that reads one level each
+  // time a folder is opened. The right pane shows what is directly in the chosen folder. The foot adds up
+  // the tracks under the ticked folders.
   //
-  // A folder can be on screen twice, in the top list and in the tree. Both boxes read the same tick from
-  // the choice, by folder id.
+  // A folder can be on screen three times: in the top list, in the tree and in the right pane. Every box
+  // reads the same tick from the choice, by folder id.
+  //
+  // One read of a folder gives both its folders, for the tree, and its files and cover, for the right pane.
+  // The reads are kept by folder id, so an answer that arrives after another folder was chosen is kept
+  // for that folder and shows nothing wrong. The right pane's folder is worked out each time from what is
+  // known (chosenFolder), not set when a read arrives.
   //
   // Save sends the whole list. When the change removes tracks from the library, it asks first, with the
   // number from the cloud.
   //
-  // A read that fails is said once, at the top of the window, with Try again, which runs every failed read
-  // again. A section whose read failed and that has nothing to show is left out. The footer says only what
-  // Save and the folder limit report.
+  // A read of the suggestions or of the tree that fails is said once, at the top of the window, with Try
+  // again, which runs every failed read again. The right pane says its own failure. A count that fails is
+  // said at the foot, with its own Try again.
   //
-  // What arrives on its own schedule: the suggestions, each level of the tree, the counts and the save.
-  // Each changes only its own part of the window (suggested, levels, question). An answer that arrives
-  // after the window closed is dropped (gone).
+  // What arrives on its own schedule: the suggestions, each folder's read, each count and the save. Each
+  // changes only its own part of the window. An answer that arrives after the window closed is dropped
+  // (gone).
   import { onDestroy, untrack } from 'svelte';
+  import { fly } from 'svelte/transition';
 
-  import type { DriveFolder, LinkedSourceEntry } from '../../api/wire';
+  import type { DriveContents, DriveFolder, LinkedSourceEntry } from '../../api/wire';
   import { cloud } from '../../app';
   import { icons } from '../../design/icons';
   import { providerName } from '../../library/linked';
+  import { brandOf } from '../../linked/brand';
   import { say, type Sentence } from '../../linked/card';
   import { flatten, FolderChoice, foldersView, MAX_FOLDERS, saveFolders, shortlist } from '../../linked/folders';
+  import { chosenFolder, footerTotal, rowCount, totalText, type Tally } from '../../linked/picker';
   import { text } from '../../strings/loc';
   import Window from '../import/Window.svelte';
+  import FolderContents from './FolderContents.svelte';
 
   let { entry, onClose }: { entry: LinkedSourceEntry; onClose: (saved: boolean) => void } = $props();
 
   // The picker is made for one account and is closed before another is chosen.
   const account = untrack(() => entry);
   const name = providerName(account.provider);
+  const brand = brandOf(account.provider);
+  const colours = `--p1: ${brand.p1}; --p2: ${brand.p2}; --glow: ${brand.glow}`;
   const choice = new FolderChoice(account.folders);
-  // The choice is not reactive. A box reads this as well, so it reads the choice again after each change.
+  // The choice is not reactive. Whatever reads it reads this as well, so it reads the choice again after
+  // each change.
   let changes = $state(0);
   function ticked(id: string): boolean {
     void changes;
     return choice.isTicked(id);
   }
 
+  const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
   let suggested = $state.raw<DriveFolder[] | null>(null);
   let suggestFailed = $state(false);
-  // The folders of each folder read so far, by its id. The root is under null.
+  // Each folder read so far, by its id, or the state of its read. The root is under null.
+  let contents = $state.raw(new Map<string | null, DriveContents | 'reading' | 'failed'>());
+  // The folders of each folder read so far, by its id, for the tree. The root is under null.
   let levels = $state.raw(new Map<string | null, DriveFolder[]>());
   let open = $state.raw(new Set<string>());
-  let reading = $state.raw(new Set<string | null>());
-  let rootFailed = $state(false);
-  // The reads that failed. Try again runs them again.
+  // The count of each folder that was ticked, by its id. A count is kept when the folder is unticked, so
+  // ticking it again does not count again.
+  let tallies = $state.raw(new Map<string, Tally>());
+  // The folder the person chose for the right pane, or null until they choose one.
+  let picked = $state.raw<DriveFolder | null>(null);
+  // The reads of the suggestions and of the tree that failed. Try again runs them again.
   let failed = $state.raw<(() => Promise<void>)[]>([]);
-  // What the footer says: the folder limit, or a save that failed.
+  // What the foot says in place of the total: the folder limit, or a save that failed.
   let notice = $state<string | null>(null);
   let saving = $state(false);
   // The question Save asks before it removes tracks, and the answer it waits for.
@@ -65,7 +86,16 @@
 
   const listed = $derived(shortlist(account.folders, suggested ?? []));
   const rows = $derived(flatten(levels, open));
+  const rootFailed = $derived(contents.get(null) === 'failed');
   const view = $derived(foldersView({ failedReads: failed.length, suggestFailed, rootFailed, suggested, shortlisted: listed.length }));
+  const chosen = $derived.by(() => {
+    void changes;
+    return chosenFolder(picked, choice.ticked, suggested);
+  });
+  const total = $derived.by(() => {
+    void changes;
+    return footerTotal(choice.ticked, tallies);
+  });
 
   function adding<T>(set: ReadonlySet<T>, item: T): Set<T> {
     return new Set(set).add(item);
@@ -77,10 +107,6 @@
     return next;
   }
 
-  function readFailed(again: () => Promise<void>) {
-    failed = [...failed, again];
-  }
-
   async function readSuggested() {
     suggestFailed = false;
     suggested = null;
@@ -90,34 +116,37 @@
     } catch {
       if (gone) return;
       suggestFailed = true;
-      readFailed(readSuggested);
+      failed = [...failed, readSuggested];
     }
   }
 
-  async function readLevel(parent: string | null) {
-    if (reading.has(parent)) return;
-    reading = adding(reading, parent);
-    if (parent === null) rootFailed = false;
+  // Reads what is in folder id, or in the root for null. True when it was read.
+  async function read(id: string | null): Promise<boolean> {
+    contents = new Map(contents).set(id, 'reading');
     try {
-      const read = await cloud.linkedFolders(account.provider, parent);
-      if (!gone) levels = new Map(levels).set(parent, read);
+      const answer = await cloud.folderContents(account.provider, id);
+      if (gone) return false;
+      contents = new Map(contents).set(id, answer);
+      levels = new Map(levels).set(id, answer.folders);
+      return true;
     } catch {
-      if (gone) return;
-      if (parent === null) {
-        rootFailed = true;
-        readFailed(() => readLevel(null));
-      } else {
-        open = without(open, parent);
-        readFailed(() => openFolder(parent));
-      }
-    } finally {
-      reading = without(reading, parent);
+      if (!gone) contents = new Map(contents).set(id, 'failed');
+      return false;
     }
   }
 
-  function openFolder(id: string): Promise<void> {
+  async function readRoot() {
+    if (!(await read(null)) && !gone) failed = [...failed, readRoot];
+  }
+
+  async function openFolder(id: string) {
     open = adding(open, id);
-    return levels.has(id) ? Promise.resolve() : readLevel(id);
+    const known = contents.get(id);
+    if (known !== undefined && known !== 'failed') return;
+    if (!(await read(id)) && !gone) {
+      open = without(open, id);
+      failed = [...failed, () => openFolder(id)];
+    }
   }
 
   function toggle(folder: DriveFolder) {
@@ -125,16 +154,57 @@
     else void openFolder(folder.id);
   }
 
+  // Shows the folder in the right pane, and opens it and the folders it is in, so the tree shows where it
+  // is. Its read is the same one, so opening costs nothing more. The folders it is in are known by path
+  // from the levels read so far; a folder reached from the right pane was reached through them.
+  function pick(folder: DriveFolder) {
+    picked = folder;
+    const inside = folder.path.toLowerCase();
+    const next = new Set(open).add(folder.id);
+    for (const level of levels.values()) for (const outer of level) if (inside.startsWith(outer.path.toLowerCase() + '/')) next.add(outer.id);
+    open = next;
+  }
+
+  // The right pane's folder is read when it is chosen and not read yet.
+  $effect(() => {
+    const id = chosen?.id ?? null;
+    if (!contents.has(id)) void read(id);
+  });
+
+  async function count(folder: { id: string; path: string }) {
+    tallies = new Map(tallies).set(folder.id, 'counting');
+    let tally: Tally;
+    try {
+      tally = await cloud.folderTally(account.provider, folder);
+    } catch {
+      tally = 'failed';
+    }
+    if (!gone) tallies = new Map(tallies).set(folder.id, tally);
+  }
+
+  // Every ticked folder is counted once.
+  $effect(() => {
+    void changes;
+    for (const folder of choice.ticked) if (!tallies.has(folder.id)) void count(folder);
+  });
+
+  function countAgain() {
+    const next = new Map(tallies);
+    for (const [id, tally] of tallies) if (tally === 'failed') next.delete(id);
+    tallies = next;
+  }
+
   // The reads run side by side, so a slow read of the suggestions does not hold back the tree.
   function retry() {
     const again = failed;
     failed = [];
-    for (const read of again) void read();
+    for (const run of again) void run();
   }
 
   // box: the box that was clicked. A folder past MAX_FOLDERS is not ticked, and the box is unticked again
   // here, because the value it reads from the choice did not change and so is not drawn again.
   function tick(folder: DriveFolder, box: HTMLInputElement) {
+    notice = null;
     if (!choice.set(folder, box.checked)) {
       box.checked = false;
       notice = text('Linked_FolderLimit', MAX_FOLDERS);
@@ -158,12 +228,58 @@
     else if (end === 'failed') notice = text('Linked_SaveFailed');
   }
 
+  const coverOf = (id: string): string | null => {
+    const read = contents.get(id);
+    return typeof read === 'object' ? read.cover : null;
+  };
+  const countOf = (id: string): Sentence | null => (ticked(id) ? rowCount(tallies.get(id)) : null);
+  // "Vinyl rips / 2024" for "/Vinyl rips/2024".
+  const pathLabel = (path: string) => path.replace(/^\/+/, '').split('/').join(' / ');
+
   void readSuggested();
-  void readLevel(null);
+  void readRoot();
 </script>
 
-<Window title={text('Linked_FoldersTitle', name)} glyph={icons.folderClosed} minWidth={480} maxWidth={820} minHeight={420} openHeight={600} onClose={() => onClose(false)}>
-  <div class="picker">
+{#snippet row(folder: DriveFolder, label: string, depth: number | null)}
+  {@const counted = countOf(folder.id)}
+  {@const cover = coverOf(folder.id)}
+  <div class="row" class:chosen={chosen?.id === folder.id} style:padding-left="{6 + (depth ?? 0) * 18}px" in:fly={{ x: -8, duration: calm ? 0 : 200 }}>
+    {#if depth !== null}
+      {@const empty = levels.get(folder.id)?.length === 0}
+      {@const isOpen = open.has(folder.id)}
+      <button
+        class="opener"
+        class:empty
+        disabled={empty || contents.get(folder.id) === 'reading'}
+        aria-expanded={isOpen}
+        aria-label={text(isOpen ? 'Playlists_Collapse' : 'Playlists_Expand')}
+        title={text(isOpen ? 'Playlists_Collapse' : 'Playlists_Expand')}
+        onclick={() => toggle(folder)}><i class="icon chevron" class:open={isOpen}>{icons.forward}</i></button
+      >
+    {/if}
+    <label class="tick">
+      <input type="checkbox" checked={ticked(folder.id)} onchange={(event) => tick(folder, event.currentTarget)} aria-label={label} />
+      <span class="box"></span>
+    </label>
+    <button class="name" onclick={() => pick(folder)}>
+      {#if cover}<img class="thumb" src={cover} alt="" />{/if}<span>{label}</span>
+    </button>
+    {#if counted}<span class="count">{say(counted)}</span>{/if}
+  </div>
+{/snippet}
+
+<Window title={name} tint={brand.head} minWidth={640} maxWidth={980} minHeight={480} openHeight={640} onClose={() => onClose(false)}>
+  {#snippet mark()}
+    {#if brand.logo}<img class="logo" src={brand.logo} alt="" />{/if}
+  {/snippet}
+  {#snippet trailing()}
+    <div class="who">
+      {#if account.accountName}<b>{account.accountName}</b>{/if}
+      <span>{text('Linked_FoldersIntro')}</span>
+    </div>
+  {/snippet}
+
+  <div class="picker" style={colours}>
     <!-- An error is said as an error, never as "no folders found". -->
     {#if view.failed}
       <div class="failed" role="alert">
@@ -171,58 +287,61 @@
         <button class="glass-button" onclick={retry}><i class="icon">{icons.refresh}</i>{text('Linked_Retry')}</button>
       </div>
     {/if}
-    <p class="dim">{text('Linked_FoldersIntro')}</p>
 
-    {#if view.suggested !== 'hidden'}
-      <h5>{text('Linked_Suggested')}</h5>
-      {#if listed.length}
-        <ul class="folders">
+    <div class="panes">
+      <section class="pane">
+        {#if view.suggested !== 'hidden'}
+          <h5>{text('Linked_Suggested')}</h5>
           {#each listed as folder (folder.id)}
-            <li>
-              <label class="box"
-                ><input type="checkbox" checked={ticked(folder.id)} onchange={(event) => tick(folder, event.currentTarget)} /><span>{folder.path}</span></label
-              >
-            </li>
+            {@render row(folder, pathLabel(folder.path), null)}
           {/each}
-        </ul>
-      {/if}
-      {#if view.suggested === 'looking'}
-        <p class="dim">{text('Linked_Looking')}</p>
-      {:else if view.suggested === 'none'}
-        <p class="dim">{text('Linked_NoSuggestions')}</p>
-      {/if}
-    {/if}
+          {#if view.suggested === 'looking'}
+            <p class="dim looking">{text('Linked_Looking')}</p>
+          {:else if view.suggested === 'none'}
+            <p class="dim">{text('Linked_NoSuggestions')}</p>
+          {/if}
+        {/if}
 
-    {#if view.tree}
-      <h5>{text('Linked_AllFolders')}</h5>
-      <ul class="folders tree">
-        {#each rows as row (row.folder.id)}
-          {@const empty = levels.get(row.folder.id)?.length === 0}
-          <li style:padding-left="{row.depth * 22}px">
-            <button
-              class="opener"
-              class:empty
-              disabled={empty || reading.has(row.folder.id)}
-              aria-expanded={row.open}
-              aria-label={text(row.open ? 'Playlists_Collapse' : 'Playlists_Expand')}
-              title={text(row.open ? 'Playlists_Collapse' : 'Playlists_Expand')}
-              onclick={() => toggle(row.folder)}><i class="icon chevron" class:open={row.open}>{icons.forward}</i></button
-            >
-            <label class="box"
-              ><input type="checkbox" checked={ticked(row.folder.id)} onchange={(event) => tick(row.folder, event.currentTarget)} /><span>{row.folder.name}</span></label
-            >
-          </li>
-        {/each}
-      </ul>
-    {/if}
+        {#if view.tree}
+          <h5 class="all">{text('Linked_AllFolders')}</h5>
+          {#each rows as tree (tree.folder.id)}
+            {@render row(tree.folder, tree.folder.name, tree.depth)}
+          {/each}
+        {/if}
+      </section>
+
+      <section class="pane">
+        {#key chosen?.id ?? null}
+          <FolderContents
+            folder={chosen}
+            rootName={name}
+            state={contents.get(chosen?.id ?? null)}
+            {ticked}
+            onTick={tick}
+            onPick={pick}
+            onRetry={() => void read(chosen?.id ?? null)}
+          />
+        {/key}
+      </section>
+    </div>
   </div>
 
   {#snippet leading()}
-    {#if question}
-      <p class="said">{say(question.said)}</p>
-    {:else if notice}
-      <p class="error" role="alert">{notice}</p>
-    {/if}
+    <div class="foot" style={colours}>
+      {#if question}
+        <p class="said">{say(question.said)}</p>
+      {:else if notice}
+        <p class="error" role="alert">{notice}</p>
+      {:else}
+        <p class="total" class:failed={total.kind === 'failed'}>
+          <span>{totalText(total).map(say).join(' · ')}</span>
+          {#if total.kind === 'counting'}<span class="bar"><i></i></span>{/if}
+        </p>
+        {#if total.kind === 'failed'}
+          <button class="glass-button" onclick={countAgain}><i class="icon">{icons.refresh}</i>{text('Linked_Retry')}</button>
+        {/if}
+      {/if}
+    </div>
   {/snippet}
 
   {#snippet footer()}
@@ -237,10 +356,63 @@
 </Window>
 
 <style>
-  .picker {
+  .logo {
+    width: 70px;
+    height: 60px;
+  }
+
+  .who {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 2px;
+    color: rgb(255 255 255 / 0.72);
+    font-size: 12px;
+    line-height: 1.35;
+  }
+
+  .who b {
+    overflow: hidden;
+    color: rgb(255 255 255 / 0.94);
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .picker {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+  }
+
+  .panes {
+    display: grid;
+    flex: 1;
+    grid-template-columns: 0.95fr 1.25fr;
+    gap: 14px;
+    min-height: 0;
+  }
+
+  .pane {
+    min-height: 0;
+    padding: 8px;
+    overflow-y: auto;
+    border-radius: 12px;
+    background: rgb(0 0 0 / 0.22);
+  }
+
+  h5 {
+    margin: 6px;
+    color: rgb(255 255 255 / 0.45);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+  }
+
+  h5.all {
+    margin-top: 14px;
   }
 
   p {
@@ -249,8 +421,22 @@
   }
 
   .dim {
+    margin: 4px 8px;
     color: rgb(255 255 255 / 0.55);
     font-size: 12px;
+  }
+
+  .looking {
+    animation: breathe 1.6s ease-in-out infinite alternate;
+  }
+
+  @keyframes breathe {
+    from {
+      opacity: 0.45;
+    }
+    to {
+      opacity: 1;
+    }
   }
 
   .error {
@@ -262,49 +448,78 @@
     display: flex;
     gap: 12px;
     align-items: center;
-    margin-bottom: 6px;
   }
 
   .said {
     color: var(--text-soft);
   }
 
-  h5 {
-    margin: 12px 0 0;
-    color: #fff;
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .folders {
+  .row {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  li {
-    display: flex;
-    gap: 4px;
+    gap: 6px;
     align-items: center;
     min-width: 0;
+    height: 30px;
+    padding-right: 8px;
+    border-radius: 8px;
+    font-size: 13px;
+    transition:
+      background 0.2s,
+      transform 0.2s var(--move);
   }
 
-  .box {
+  .row:hover {
+    background: rgb(255 255 255 / 0.07);
+    transform: translateX(2px);
+  }
+
+  .row.chosen {
+    background: color-mix(in srgb, var(--p1) 30%, transparent);
+  }
+
+  .name {
     display: flex;
+    flex: 1;
     gap: 8px;
     align-items: center;
     min-width: 0;
-    padding: 3px 6px;
-    font-size: 13px;
+    height: 100%;
+    padding: 0 2px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
     cursor: pointer;
   }
 
-  .box span {
+  .name span {
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .thumb {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    border-radius: 3px;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 0.35);
+    object-fit: cover;
+    animation: arrive 0.3s var(--move);
+  }
+
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      transform: scale(0.7);
+    }
+  }
+
+  .count {
+    flex: none;
+    color: rgb(255 255 255 / 0.45);
+    font-size: 11px;
     white-space: nowrap;
   }
 
@@ -312,12 +527,12 @@
     display: grid;
     flex: none;
     place-items: center;
-    width: 22px;
+    width: 18px;
     height: 22px;
     padding: 0;
     border: 0;
     background: none;
-    color: rgb(255 255 255 / 0.6);
+    color: rgb(255 255 255 / 0.45);
     cursor: pointer;
   }
 
@@ -327,11 +542,131 @@
   }
 
   .chevron {
-    font-size: 10px;
+    font-size: 9px;
     transition: transform 0.15s var(--move);
   }
 
   .chevron.open {
     transform: rotate(90deg);
+  }
+
+  /* The tick: the box drawn in the provider's colour, over a check box that keeps the keyboard and the
+     screen reader. Also in FolderContents.svelte; change both. */
+  .tick {
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+  }
+
+  .tick input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .box {
+    width: 16px;
+    height: 16px;
+    box-sizing: border-box;
+    border: 1.5px solid rgb(255 255 255 / 0.4);
+    border-radius: 5px;
+    transition:
+      background 0.15s,
+      border-color 0.15s,
+      box-shadow 0.2s;
+  }
+
+  .tick input:checked + .box {
+    border-color: var(--p1);
+    background: var(--p1) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.6 2.6L12 5.6' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
+    box-shadow: 0 0 0 3px var(--glow);
+    animation: pop 0.25s var(--move);
+  }
+
+  .tick input:focus-visible + .box {
+    outline: 2px solid var(--p2);
+    outline-offset: 2px;
+  }
+
+  @keyframes pop {
+    50% {
+      transform: scale(1.18);
+    }
+  }
+
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .total {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    color: rgb(255 255 255 / 0.72);
+    font-size: 12.5px;
+  }
+
+  .total.failed {
+    color: var(--error);
+  }
+
+  /* Moves while the ticked folders are counted, and is gone when the total is known. */
+  .bar {
+    position: relative;
+    display: inline-block;
+    width: 120px;
+    height: 4px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: rgb(255 255 255 / 0.12);
+  }
+
+  .bar i {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 40%;
+    border-radius: 2px;
+    background: linear-gradient(90deg, var(--p1), var(--p2));
+    animation: sweep 1.4s ease-in-out infinite;
+  }
+
+  @keyframes sweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(250%);
+    }
+  }
+
+  @media (max-width: 699px) {
+    .panes {
+      grid-template-columns: 1fr;
+      grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .looking,
+    .thumb,
+    .tick input:checked + .box,
+    .bar i {
+      animation: none;
+    }
+
+    .row,
+    .row:hover {
+      transition: none;
+      transform: none;
+    }
   }
 </style>
