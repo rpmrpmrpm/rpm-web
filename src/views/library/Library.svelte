@@ -65,10 +65,7 @@
         <button class="glass-button" onclick={() => catalogue.refresh()}>{text('Rpm_Library_Retry')}</button>
       </div>
     {:else if library.state !== 'ready'}
-      <div class="wait">
-        <RecordSpinner size={52} />
-        {#if library.state === 'reading'}<p>{text('Tv_Library_ReadingCount', library.read)}</p>{/if}
-      </div>
+      <div class="wait"><RecordSpinner size={52} /></div>
     {:else if asked.opening && !compact}
       <AlbumSheet album={asked.opening} onBack={() => (asked.opening = null)} />
     {:else if mode === 'home'}

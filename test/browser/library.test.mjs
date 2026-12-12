@@ -152,6 +152,8 @@ test('the right pane shows the turning record while the library is first read, o
   // Home is the view the app opens on.
   await page.waitForSelector('.library .view .spinner');
   assert.equal(await page.locator('.library .view .home').count(), 0);
+  // The record alone, with no words under it.
+  assert.equal((await page.locator('.library .view').innerText()).trim(), '');
   for (const name of ['Albums', 'Artists', 'Genres', 'Playlists']) {
     await rail(page, name);
     await page.waitForTimeout(300);

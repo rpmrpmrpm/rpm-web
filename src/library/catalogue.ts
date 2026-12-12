@@ -40,7 +40,6 @@ export class Catalogue {
   playsOf: (album: CloudAlbum) => number = () => 0;
   // A refresh failed while a copy is on screen. The copy stays, with a way to try again.
   stale = false;
-  read = 0;
 
   private userId = '';
   private readAt = 0;
@@ -105,17 +104,13 @@ export class Catalogue {
 
   private async readAll(): Promise<void> {
     const userId = this.userId;
-    this.read = 0;
     // Try again after a failed first read is a first read: the wait is on screen until it answers.
     if (this.state === 'failed') {
       this.state = 'reading';
       this.changed();
     }
     try {
-      const tracks = await this.cloud.list((read) => {
-        this.read = read;
-        if (this.state === 'reading') this.changed();
-      });
+      const tracks = await this.cloud.list();
 
       // Signed out or changed account while reading.
       if (userId !== this.userId) return;

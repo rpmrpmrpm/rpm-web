@@ -74,7 +74,6 @@ export const library = $state({
   albums: [] as CloudAlbum[],
   state: 'opening' as CatalogueState,
   stale: false,
-  read: 0,
   songs: 0,
   seconds: 0,
   // Raised when a play is counted. The counts themselves stay in the log.
@@ -108,7 +107,6 @@ catalogue.onChange(() => {
   library.albums = catalogue.albums;
   library.state = catalogue.state;
   library.stale = catalogue.stale;
-  library.read = catalogue.read;
   library.songs = catalogue.tracks.length;
   library.seconds = catalogue.tracks.reduce((sum, track) => sum + (track.tags?.durationSeconds ?? 0), 0);
 });

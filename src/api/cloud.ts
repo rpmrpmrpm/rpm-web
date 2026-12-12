@@ -56,14 +56,13 @@ export class CloudClient {
 
   // The whole library. A failure on any page fails the whole read: a partial list must not be taken
   // for the library.
-  async list(onProgress?: (read: number) => void, signal?: AbortSignal): Promise<CloudTrack[]> {
+  async list(signal?: AbortSignal): Promise<CloudTrack[]> {
     const tracks: CloudTrack[] = [];
     let cursor: string | null = null;
     do {
       const page: CloudPage = await this.page(cursor, signal);
       tracks.push(...page.tracks);
       cursor = page.cursor;
-      onProgress?.(tracks.length);
     } while (cursor);
     return tracks;
   }
