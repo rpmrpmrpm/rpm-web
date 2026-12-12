@@ -103,7 +103,7 @@ describe('the card', () => {
     expect(rows.map((row) => row.provider)).toEqual(['dropbox']);
     expect(rows[0]?.status).toEqual(say('Linked_LinkedAs', 'Ann'));
     const row = rows[0]!;
-    expect([row.canLink, row.canSignIn, row.canChooseFolders, row.canUnlink, row.canRetry]).toEqual([false, false, false, true, false]);
+    expect([row.canLink, row.canSignIn, row.canChooseFolders, row.canUnlink, row.canRetry, row.canRefresh]).toEqual([false, false, false, true, false, false]);
   });
 
   it('rowsFor does not ask a refused account to sign in again, as it has no Sign in button', () => {
@@ -134,6 +134,19 @@ describe('the card', () => {
     expect(row.mark).toBe('linked');
     expect(row.warning).toBeNull();
     expect(cardFor(entry(), 'dropbox').count).toEqual(say('Linked_TrackCount', 12));
+  });
+
+  it('offers Refresh for a linked account with folders while no scan runs', () => {
+    expect(cardFor(entry(), 'dropbox').canRefresh).toBe(true);
+    expect(cardFor(entry({ scanning: true }), 'dropbox').canRefresh).toBe(false);
+    expect(cardFor(entry({ folders: [] }), 'dropbox').canRefresh).toBe(false);
+  });
+
+  it('offers Refresh only for an account rpm can read', () => {
+    expect(cardFor(entry({ state: 'needs-signin' }), 'dropbox').canRefresh).toBe(false);
+    expect(cardFor(entry({ state: 'unavailable' }), 'dropbox').canRefresh).toBe(false);
+    expect(cardFor(null, 'dropbox').canRefresh).toBe(false);
+    expect(cardFor(entry({ provider: 'googledrive' }), 'googledrive').canRefresh).toBe(false);
   });
 
   it('uses the singular for one track', () => {
@@ -385,6 +398,13 @@ describe('the linked storage routes', () => {
     ]);
   });
 
+  it('asks for a scan of an account', async () => {
+    const { cloud, calls } = recording();
+    await cloud.scan('onedrive');
+
+    expect(calls).toEqual([{ path: 'cloud/linked/onedrive/scan', options: { method: 'POST' } }]);
+  });
+
   it('an answer without the list is an error, not an empty list', () => {
     expect(() => readLinked({})).toThrow();
     expect(() => readLinked({ sources: null })).toThrow();
@@ -422,6 +442,7 @@ describe('linking from the card', () => {
         return { sources: next, access: options.access ?? 'allowed' };
       }),
       unlink: vi.fn(async () => {}),
+      scan: vi.fn(async () => {}),
       start: vi.fn(async () => (options.start === undefined ? 'https://www.dropbox.com/oauth2/authorize' : options.start)),
       finish: vi.fn(async (): Promise<FinishOutcome> => (finishes.length > 1 ? finishes.shift()! : finishes[0]!)),
       openTab: vi.fn((): Tab | null => (options.tab === false ? null : tab)),
@@ -712,6 +733,42 @@ describe('linking from the card', () => {
 
     expect(card.note).toEqual({ provider: 'dropbox', said: say('Linked_UnlinkFailed', 'Dropbox') });
     expect(card.rows[0]?.status).toEqual(say('Linked_LinkedAs', 'Ann'));
+  });
+
+  it('refreshes an account, and reads the list again, which shows the scan', async () => {
+    const { card, services } = make({ lists: [[entry()], [entry({ scanning: true })]] });
+    await card.load();
+    await card.refresh('dropbox');
+
+    expect(services.scan).toHaveBeenCalledWith('dropbox');
+    expect(card.rows[0]?.count).toEqual(say('Linked_Scanning', say('Linked_TrackCount', 12)));
+    expect(card.rows[0]?.canRefresh).toBe(false);
+    card.close();
+  });
+
+  it('keeps the buttons off until the list after a refresh is read, so one click asks once', async () => {
+    const { card, services } = make({ lists: [[entry()]] });
+    await card.load();
+    let answer!: (list: LinkedList) => void;
+    services.list.mockImplementationOnce(() => new Promise((done) => (answer = done)));
+    const refreshing = card.refresh('dropbox');
+    await vi.waitFor(() => expect(services.list).toHaveBeenCalledTimes(2));
+
+    expect(card.busy).toBe(true);
+    answer({ sources: [entry({ scanning: true })], access: 'allowed' });
+    await refreshing;
+    expect(card.busy).toBe(false);
+    card.close();
+  });
+
+  it('says a refresh that failed, and reads the list again', async () => {
+    const { card, services } = make({ lists: [[entry()]] });
+    services.scan.mockRejectedValueOnce(new Error('offline'));
+    await card.load();
+    await card.refresh('dropbox');
+
+    expect(card.note).toEqual({ provider: 'dropbox', said: say('Linked_RefreshFailed', 'Dropbox') });
+    expect(services.list).toHaveBeenCalledTimes(2);
   });
 
   it('finishes a return this tab was handed when it opened', async () => {

@@ -328,6 +328,8 @@
 "Linked_PlayMissing": "Ce fichier n'est plus dans {0}.",
 "Linked_PlayNeedsSignin": "Reconnectez-vous à {0} dans les réglages pour écouter ce titre.",
 "Linked_ReadsAll": "Aucun dossier coché. rpm lit tous les dossiers.",
+"Linked_Refresh": "Actualiser",
+"Linked_RefreshFailed": "{0} n'a pas été actualisé. Réessayez.",
 "Linked_Remove": "Retirer",
 "Linked_RemoveAllBody": "Retirer de votre bibliothèque les {0} titres de {1} ?",
 "Linked_RemoveFolderBody": "Retirer {0} titres de {1} de votre bibliothèque ?",

@@ -23,7 +23,8 @@ export const say = (said: Sentence): string => text(said.key, ...said.args.map((
 export type LinkedMark = 'off' | 'linked' | 'warning';
 
 // What the card shows for one provider. canRetry: the account could not be asked about, so the card offers
-// to try again and never to link.
+// to try again and never to link. canRefresh: the account is read and has folders, and no scan runs, so the
+// card offers to scan its folders now.
 export interface LinkedRow {
   provider: string;
   name: string;
@@ -36,6 +37,7 @@ export interface LinkedRow {
   canChooseFolders: boolean;
   canUnlink: boolean;
   canRetry: boolean;
+  canRefresh: boolean;
 }
 
 // The rows of the card, in order. Google Drive is listed as coming later.
@@ -50,7 +52,7 @@ export function entryFor(sources: readonly LinkedSourceEntry[], provider: string
   return own.find((source) => source.state !== 'removing') ?? own[0] ?? null;
 }
 
-const nothing = { canLink: false, canSignIn: false, canChooseFolders: false, canUnlink: false, canRetry: false };
+const nothing = { canLink: false, canSignIn: false, canChooseFolders: false, canUnlink: false, canRetry: false, canRefresh: false };
 
 // The rows to draw, in order. An account that may link gets every provider. An account that may not link gets
 // only the providers it has linked, with only Unlink, so it can still take rpm's access away. When the server
@@ -69,7 +71,8 @@ export function rowsFor(sources: readonly LinkedSourceEntry[], access: LinkAcces
     const row = cardFor(entry, provider);
     // The account cannot sign in again, so it is not asked to.
     const warning = entry.state === 'needs-signin' ? null : row.warning;
-    return [{ ...row, warning, canLink: false, canSignIn: false, canChooseFolders: false, canRetry: false }];
+    // A scan is refused to an account that may no longer link, as a link is.
+    return [{ ...row, warning, canLink: false, canSignIn: false, canChooseFolders: false, canRetry: false, canRefresh: false }];
   });
 }
 
@@ -104,6 +107,8 @@ export function cardFor(entry: LinkedSourceEntry | null, provider: string): Link
         // The folders are read with the account's sign-in, so they wait until it works again.
         canChooseFolders: !signIn,
         canUnlink: true,
+        // A scan reads only the chosen folders. While one runs, the card already reads the list again.
+        canRefresh: !signIn && !entry.scanning && entry.folders.length > 0,
       };
     }
 

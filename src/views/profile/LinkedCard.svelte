@@ -1,6 +1,6 @@
 <script lang="ts">
   // The linked storage card on the cloud page of Settings: a row for Dropbox, OneDrive and Google Drive, with
-  // Link, Sign in, Folders and Unlink, as on the desktop. The flow is in LinkedStorage.
+  // Link, Sign in, Refresh, Folders and Unlink, as on the desktop. The flow is in LinkedStorage.
   import { onDestroy } from 'svelte';
 
   import { cloud, session } from '../../app';
@@ -18,6 +18,7 @@
       signedIn: () => session.state === 'signed-in',
       list: () => cloud.linked(),
       unlink: (provider) => cloud.unlink(provider),
+      scan: (provider) => cloud.scan(provider),
       start: (provider) => session.startStorage(provider),
       finish: (provider, state, code, replace) => session.finishStorage(provider, state, code, replace),
       openTab: () => window.open('', '_blank'),
@@ -75,6 +76,9 @@
               {/if}
               {#if row.canSignIn}
                 <button class="glass-button primary" disabled={card.busy} onclick={() => card.link(row.provider)}><i class="icon">{icons.signIn}</i>{text('Linked_SignIn')}</button>
+              {/if}
+              {#if row.canRefresh}
+                <button class="glass-button" disabled={card.busy} onclick={() => card.refresh(row.provider)}><i class="icon">{icons.refresh}</i>{text('Linked_Refresh')}</button>
               {/if}
               {#if row.canChooseFolders}
                 <button class="glass-button" disabled={card.busy} onclick={() => chooseFolders(row.provider)}><i class="icon">{icons.folderClosed}</i>{text('Linked_Folders')}</button>

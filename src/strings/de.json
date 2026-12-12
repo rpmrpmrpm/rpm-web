@@ -328,6 +328,8 @@
 "Linked_PlayMissing": "Diese Datei ist nicht mehr in {0}.",
 "Linked_PlayNeedsSignin": "Melde dich in den Einstellungen erneut bei {0} an, um diesen Titel abzuspielen.",
 "Linked_ReadsAll": "Kein Ordner angekreuzt. rpm liest alle Ordner.",
+"Linked_Refresh": "Aktualisieren",
+"Linked_RefreshFailed": "{0} wurde nicht aktualisiert. Versuche es erneut.",
 "Linked_Remove": "Entfernen",
 "Linked_RemoveAllBody": "Alle {0} Titel aus {1} aus deiner Mediathek entfernen?",
 "Linked_RemoveFolderBody": "{0} Titel in {1} aus deiner Mediathek entfernen?",

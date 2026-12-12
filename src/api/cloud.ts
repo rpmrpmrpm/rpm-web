@@ -134,6 +134,12 @@ export class CloudClient {
     await this.api.call(`cloud/linked/${encodeURIComponent(provider)}/folders`, { method: 'PUT', body: { folders } });
   }
 
+  // Scans the account's folders now, rather than at the provider's next change or the daily scan. The cloud
+  // records the ask before it answers, so the list read after this shows the account as scanning.
+  async scan(provider: string): Promise<void> {
+    await this.api.call(`cloud/linked/${encodeURIComponent(provider)}/scan`, { method: 'POST' });
+  }
+
   // How many of the account's tracks are under a path.
   folderCount(provider: string, path: string): Promise<number> {
     return this.api.json(`cloud/linked/${encodeURIComponent(provider)}/folders/count?path=${encodeURIComponent(path)}`, readFolderCount);

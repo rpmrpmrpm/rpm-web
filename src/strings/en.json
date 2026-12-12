@@ -328,6 +328,8 @@
 "Linked_PlayMissing": "This file is no longer in {0}.",
 "Linked_PlayNeedsSignin": "Sign in to {0} again in Settings to play this track.",
 "Linked_ReadsAll": "No folder ticked. rpm reads all folders.",
+"Linked_Refresh": "Refresh",
+"Linked_RefreshFailed": "{0} was not refreshed. Try again.",
 "Linked_Remove": "Remove",
 "Linked_RemoveAllBody": "Remove all {0} tracks from {1} from your library?",
 "Linked_RemoveFolderBody": "Remove {0} tracks in {1} from your library?",

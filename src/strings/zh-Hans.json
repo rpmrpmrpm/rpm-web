@@ -328,6 +328,8 @@
 "Linked_PlayMissing": "此文件已不在 {0} 中。",
 "Linked_PlayNeedsSignin": "请在设置中重新登录 {0} 以播放此曲目。",
 "Linked_ReadsAll": "未勾选文件夹。rpm 会读取所有文件夹。",
+"Linked_Refresh": "刷新",
+"Linked_RefreshFailed": "{0} 未刷新。请重试。",
 "Linked_Remove": "移除",
 "Linked_RemoveAllBody": "要从资料库中移除来自 {1} 的全部 {0} 首曲目吗？",
 "Linked_RemoveFolderBody": "要从资料库中移除 {1} 中的 {0} 首曲目吗？",

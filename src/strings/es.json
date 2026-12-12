@@ -328,6 +328,8 @@
 "Linked_PlayMissing": "Este archivo ya no está en {0}.",
 "Linked_PlayNeedsSignin": "Vuelve a iniciar sesión en {0} en Ajustes para reproducir esta canción.",
 "Linked_ReadsAll": "Ninguna carpeta marcada. rpm lee todas las carpetas.",
+"Linked_Refresh": "Actualizar",
+"Linked_RefreshFailed": "{0} no se ha actualizado. Vuelve a intentarlo.",
 "Linked_Remove": "Quitar",
 "Linked_RemoveAllBody": "¿Quitar de tu biblioteca las {0} canciones de {1}?",
 "Linked_RemoveFolderBody": "¿Quitar de tu biblioteca {0} canciones de {1}?",

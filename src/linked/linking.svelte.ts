@@ -1,5 +1,5 @@
 // The linked storage card in Settings: the person's Dropbox and OneDrive accounts, and linking, signing in
-// again and unlinking them.
+// again, scanning their folders now (Refresh) and unlinking them.
 //
 // A link has three steps. startStorage gives the provider's consent page, which opens in a tab of its own.
 // The person agrees there, and the provider sends that tab back to the web app with a code. That tab hands
@@ -17,6 +17,9 @@
 // - A finish and a read: the finish reads the list again when it ends. The tickets order the reads.
 // - The person and a finish: the buttons are off while something is sent (busy). A question (asking) or
 //   the folder picker (choosing) stays until the person answers it.
+// - A refresh and the next click: the buttons stay off until the list after the scan is read. That list
+//   shows the account as scanning, because the cloud records the ask before it answers, and a row that is
+//   scanning has no Refresh.
 
 import type { FinishOutcome } from '../api/session';
 import type { LinkAccess, LinkedList, LinkedSourceEntry } from '../api/wire';
@@ -37,6 +40,7 @@ export interface LinkedServices {
   signedIn(): boolean;
   list(): Promise<LinkedList>;
   unlink(provider: string): Promise<void>;
+  scan(provider: string): Promise<void>;
   start(provider: string): Promise<string | null>;
   finish(provider: string, state: string, code: string, replace: boolean): Promise<FinishOutcome>;
   // A new empty tab, or null when the browser blocks it. It is opened before anything is awaited, while
@@ -248,6 +252,23 @@ export class LinkedStorage {
       this.working--;
     }
     await this.load();
+  }
+
+  // Scans the folders of provider now. The list is read again in both cases: after a scan was asked for it
+  // shows "(scanning)", and after a refusal it may show why, such as an account that may no longer link.
+  async refresh(provider: string): Promise<void> {
+    this.clearNote();
+    this.working++;
+    try {
+      try {
+        await this.services.scan(provider);
+      } catch {
+        this.tell(provider, sentence('Linked_RefreshFailed', providerName(provider)), null);
+      }
+      await this.load();
+    } finally {
+      this.working--;
+    }
   }
 
   chooseFolders(entry: LinkedSourceEntry) {
