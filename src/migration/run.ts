@@ -5,9 +5,9 @@
 
 import type { PickedFile, TrackTags } from '../import/queue';
 import { QuotaFull } from '../import/importer';
-import { albumBatches, LENGTH_TOLERANCE, lossless, loose, mergeDetails, songKey } from './merge';
+import { albumBatches, albumKey, LENGTH_TOLERANCE, lossless, loose, mergeDetails, songKey } from './merge';
 import { deviceId, tagRule, type SourceLibrary, type SourceTrack } from './model';
-import type { MigrationRecord, PlaylistOutcome } from './record';
+import type { MigrationRecord, PlaylistOutcome, TrackState } from './record';
 import { type MediaServer, ServerBlocked, SignInExpired } from './server';
 
 // A track the account holds, as the matching reads it. Times are unix seconds.
@@ -70,12 +70,48 @@ export type RunEnd = 'finished' | 'paused' | 'signin' | 'cloudfull' | 'failed';
 // 'waiting': the media server or the cloud gives no answer, and the run tries again by itself.
 export type Stage = 'tracks' | 'playlists' | 'finishing' | 'waiting';
 
+// Where one track of the album being imported is. 'notimported' is for this time: a track that can be tried
+// again is tried later in the run.
+export type AlbumTrackState = 'waiting' | 'working' | 'done' | 'already' | 'notimported';
+
+// One track on the album card. number is 0 when the source gives none.
+export interface AlbumTrackNow {
+  number: number;
+  title: string;
+  state: AlbumTrackState;
+}
+
+// The album being imported, with its tracks in track order. A track with no album has a card of its own, with
+// the track's title as the title. year is 0 when no track has one.
+export interface AlbumNow {
+  title: string;
+  artist: string;
+  year: number;
+  tracks: AlbumTrackNow[];
+}
+
+// An album with a track in rpm from this import. artist is the album artist (the artist when there is none);
+// trackArtist is the artist of the track that landed. A cover can be stored under either.
+export interface LandedAlbum {
+  key: string;
+  title: string;
+  artist: string;
+  trackArtist: string;
+}
+
+// The most albums the progress lists.
+export const LANDED_SHOWN = 48;
+
+// album is null before the first album and while the playlists are added. landed is the albums with a track in
+// rpm from this import, newest first, at most LANDED_SHOWN; a run that continues starts with the albums an
+// earlier run brought in. Both are new objects when they change, never changed in place.
 export interface RunProgress {
   stage: Stage;
   counts: ReturnType<MigrationRecord['counts']>;
   bytesDone: number;
   bytesTotal: number;
-  album: string | null;
+  album: AlbumNow | null;
+  landed: LandedAlbum[];
   timeLeft: number | null; // seconds
 }
 
@@ -151,13 +187,48 @@ export async function runMigration(options: RunOptions): Promise<RunEnd> {
 
   const total = library.tracks.reduce((sum, t) => sum + t.sizeBytes, 0);
   const albums: { at: number; bytes: number }[] = [];
-  let current: string | null = null;
   let uploaded = 0;
   // The bytes of the tracks that are through, kept as tracks finish rather than summed from every row.
   let done = library.tracks.reduce((sum, t) => sum + (record.through(t.sourceId) ? t.sizeBytes : 0), 0);
   const through = (track: SourceTrack, wasThrough: boolean) => {
     if (!wasThrough && record.through(track.sourceId)) done += track.sizeBytes;
   };
+
+  // The album card: the album being imported and the track the run is working on. The states are read from the
+  // record, which is in memory, each time a report asks.
+  let card: { tracks: SourceTrack[]; working: string | null } | null = null;
+  const cardNow = (): AlbumNow | null => {
+    if (!card) return null;
+    const first = card.tracks[0]!;
+    return {
+      title: (first.album.trim() ? first.album : first.title).trim(),
+      artist: artistOf(first),
+      year: card.tracks.find((t) => t.year > 0)?.year ?? 0,
+      tracks: card.tracks.map((t) => ({
+        number: t.trackNumber,
+        title: t.title,
+        state: t.sourceId === card!.working ? 'working' : cardState(record.stateOf(t.sourceId)),
+      })),
+    };
+  };
+
+  // The albums that landed: the key of every one, and the newest of them, oldest first. It starts with the
+  // albums an earlier run of this import brought in, in the order of the library.
+  const landedKeys = new Set<string>();
+  const landedNewest: LandedAlbum[] = [];
+  let landed: LandedAlbum[] = [];
+  const land = (track: SourceTrack) => {
+    const key = track.album.trim() ? albumKey(track) : null;
+    if (key === null || landedKeys.has(key)) return;
+    landedKeys.add(key);
+    landedNewest.push({ key, title: track.album.trim(), artist: artistOf(track), trackArtist: track.artist.trim() });
+    if (landedNewest.length > LANDED_SHOWN) landedNewest.shift();
+    landed = [...landedNewest].reverse();
+  };
+  for (const album of albumBatches(library.tracks)) {
+    const track = album.find((t) => known.has(t.sourceId));
+    if (track) land(track);
+  }
 
   const report = (stage: Stage) => {
     let timeLeft: number | null = null;
@@ -167,7 +238,7 @@ export async function runMigration(options: RunOptions): Promise<RunEnd> {
       const bytes = recent.slice(1).reduce((sum, a) => sum + a.bytes, 0);
       if (span > 0 && bytes > 0 && total > done) timeLeft = (total - done) / (bytes / span);
     }
-    options.progress({ stage, counts: record.counts(), bytesDone: done, bytesTotal: total, album: current, timeLeft });
+    options.progress({ stage, counts: record.counts(), bytesDone: done, bytesTotal: total, album: cardNow(), landed, timeLeft });
   };
 
   try {
@@ -192,8 +263,7 @@ export async function runMigration(options: RunOptions): Promise<RunEnd> {
         const work = album.filter((t) => due.has(t.sourceId));
         if (work.length === 0) continue;
         if (!space.unlimited && space.used + uploaded + work.reduce((sum, t) => sum + t.sizeBytes, 0) > space.quota) throw new Stop('cloudfull');
-        current = work[0]!.album || work[0]!.title;
-        const sent = await albumRun(work);
+        const sent = await albumRun(album, work);
         uploaded += sent;
         albums.push({ at: now(), bytes: work.reduce((sum, t) => sum + t.sizeBytes, 0) });
         await record.flush();
@@ -216,22 +286,32 @@ export async function runMigration(options: RunOptions): Promise<RunEnd> {
   await record.flush();
   return 'finished';
 
-  // One album: each track matched or uploaded, then its ratings, plays and dates in batches. The batches are
-  // sent even when the album stops part-way.
-  async function albumRun(work: SourceTrack[]): Promise<number> {
+  // One album: each track due (in work) matched or uploaded, in the order of the album card, then their
+  // ratings, plays and dates in batches. The batches are sent even when the album stops part-way.
+  async function albumRun(album: SourceTrack[], work: SourceTrack[]): Promise<number> {
     const ratings: { rpmId: string; rating: number }[] = [];
     const plays: { rpmId: string; plays: number; lastPlayedAt: number }[] = [];
     const added: { rpmId: string; addedAt: number }[] = [];
+    // Tracks with no album are batched by artist; each of them has a card of its own.
+    const named = album[0]!.album.trim() !== '';
+    const ordered = inTrackOrder(album);
+    const due = new Set(work.map((t) => t.sourceId));
     let sent = 0;
     try {
-      for (const track of work) {
+      for (const track of ordered.filter((t) => due.has(t.sourceId))) {
+        card = { tracks: named ? ordered : [track], working: null };
         // A server or a cloud that gives no answer is waited for, and the same track tried again. It costs the
         // track no attempt: the network being down says nothing about the file.
         for (let waits = 0; ; waits++) {
           if (signal.aborted) throw new Stop('paused');
+          card.working = track.sourceId;
+          report('tracks');
           const wasThrough = record.through(track.sourceId);
           const step = await trackRun(track, ratings, plays, added);
+          if (step !== 'again') card.working = null;
           through(track, wasThrough);
+          const state = record.stateOf(track.sourceId);
+          if (state === 'imported' || state === 'already') land(track);
           report('tracks');
           if (step !== 'again') {
             sent += step;
@@ -346,6 +426,7 @@ export async function runMigration(options: RunOptions): Promise<RunEnd> {
   // "cloud full" and was continued), and added to the end once the person has changed it. Nothing the person
   // did is undone.
   async function playlistStep() {
+    card = null;
     report('playlists');
     const trackIds = record.trackIds();
     const existing = await cloud.playlists();
@@ -403,6 +484,20 @@ export async function runMigration(options: RunOptions): Promise<RunEnd> {
 }
 
 // A detail that does not reach the cloud is sent again by the next run; it never stops the import.
+const artistOf = (track: SourceTrack) => (track.albumArtist.trim() ? track.albumArtist : track.artist).trim();
+
+// By disc, then by track number. Tracks with the same numbers keep the source's order.
+const inTrackOrder = (album: readonly SourceTrack[]) => [...album].sort((a, b) => a.discNumber - b.discNumber || a.trackNumber - b.trackNumber);
+
+function cardState(state: TrackState | null): AlbumTrackState {
+  switch (state) {
+    case 'imported': return 'done';
+    case 'already': return 'already';
+    case 'notimported': return 'notimported';
+    default: return 'waiting';
+  }
+}
+
 async function best(send: () => Promise<void>) {
   try {
     await send();

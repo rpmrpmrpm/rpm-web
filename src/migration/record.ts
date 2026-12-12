@@ -190,6 +190,11 @@ export class MigrationRecord {
     return { found, imported, alreadyInRpm, notImported, waiting: found - imported - alreadyInRpm - notImported };
   }
 
+  // Where one track is, or null for a track the record does not list.
+  stateOf(sourceId: string): TrackState | null {
+    return this.state.tracks[sourceId]?.state ?? null;
+  }
+
   // Whether a track is through: in the account, or not imported with no attempts left.
   through(sourceId: string): boolean {
     const row = this.state.tracks[sourceId];

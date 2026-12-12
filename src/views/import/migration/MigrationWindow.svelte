@@ -457,7 +457,7 @@
       {#if progress}
         <p class="big">{text('Migration_ProgressTracks', count(done), count(progress.counts.found), size(progress.bytesDone), size(progress.bytesTotal))}</p>
         <p class="line">{text('Migration_ProgressCounts', count(progress.counts.imported), count(progress.counts.alreadyInRpm), count(progress.counts.notImported))}</p>
-        {#if progress.album}<p class="quiet clip">{text('Migration_ProgressAlbum', progress.album)}</p>{/if}
+        {#if progress.album}<p class="quiet clip">{text('Migration_ProgressAlbum', progress.album.title)}</p>{/if}
         {#if progress.timeLeft && migrating.running}<p class="quiet">{timeLeft(progress.timeLeft)}</p>{/if}
       {/if}
       {#if !migrating.running && migrating.end}<p class="error">{stopped}</p>{/if}

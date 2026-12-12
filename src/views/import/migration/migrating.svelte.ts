@@ -12,8 +12,9 @@ import { JellyfinServer, type JellyfinSession } from '../../../migration/jellyfi
 import { estimate } from '../../../migration/merge';
 import type { SourceLibrary } from '../../../migration/model';
 import { PlexServer, type PlexServerChoice } from '../../../migration/plex';
-import { browserRecords, MigrationRecord, type PlaylistOutcome, type RecordState } from '../../../migration/record';
-import { runMigration, type CatalogueTrack, type MigrationCloud, type RunEnd, type RunProgress, type TrackImporter } from '../../../migration/run';
+import { browserRecords, MigrationRecord, type RecordState } from '../../../migration/record';
+import { migrationReport, type MigrationReport } from '../../../migration/report';
+import { runMigration, type CatalogueTrack, type LandedAlbum, type MigrationCloud, type RunEnd, type RunProgress, type TrackImporter } from '../../../migration/run';
 import type { MediaServer } from '../../../migration/server';
 import { SubsonicServer, type SubsonicLogin } from '../../../migration/subsonic';
 import { text } from '../../../strings/loc';
@@ -55,20 +56,11 @@ export function serverFor(connection: Connection): MediaServer | null {
   }
 }
 
-export interface Report {
-  label: string;
-  counts: ReturnType<MigrationRecord['counts']>;
-  notImported: { what: string; reasonKey: string; detail: string | null; sourceId: string }[];
-  lowerQuality: string[];
-  playlists: PlaylistOutcome[];
-  skipped: { what: string; reasonKey: string }[];
-}
-
 class Migrating {
   running = $state(false);
   progress = $state<RunProgress | null>(null);
   end = $state<RunEnd | null>(null);
-  report = $state<Report | null>(null);
+  report = $state<MigrationReport | null>(null);
   library = $state.raw<SourceLibrary | null>(null);
   connection = $state.raw<Connection | null>(null);
   label = $state('');
@@ -165,8 +157,6 @@ const migrationCloud: MigrationCloud = {
   fillIn: (id, made, whole, fresh) => playlists.fillIn(id, made, whole, fresh),
 };
 
-const what = (artist: string, title: string) => (artist ? `${artist} - ${title}` : title);
-
 // The counts of an unfinished import of this library, or null. The summary then asks whether to continue it
 // or start over.
 export async function unfinishedImport(library: SourceLibrary): Promise<ReturnType<MigrationRecord['counts']> | null> {
@@ -223,6 +213,7 @@ export async function startMigration(library: SourceLibrary, connection: Connect
     const record = await MigrationRecord.open(browserRecords, user, library);
     if (how === 'startover') record.startOver();
     if (retry.length > 0) record.retry(retry);
+    let landed: LandedAlbum[] = [];
     const end = await runMigration({
       library,
       record,
@@ -233,21 +224,11 @@ export async function startMigration(library: SourceLibrary, connection: Connect
       label,
       progress: (progress) => {
         migrating.progress = progress;
+        landed = progress.landed;
       },
       signal: stop.signal,
     });
-    const bySource = new Map(library.tracks.map((t) => [t.sourceId, t]));
-    migrating.report = {
-      label,
-      counts: record.counts(),
-      notImported: record.rows('notimported').filter((r) => r.attempts >= 5).map((r) => {
-        const track = bySource.get(r.sourceId);
-        return { sourceId: r.sourceId, what: track ? what(track.artist, track.title) : r.sourceId, reasonKey: r.reason ?? 'Migration_ReasonReadFailed', detail: r.detail };
-      }),
-      lowerQuality: record.rows('already').filter((r) => r.reason === 'Migration_ReasonLowerQualityInRpm' && r.detail).map((r) => r.detail!),
-      playlists: record.playlistOutcomes,
-      skipped: library.skipped,
-    };
+    migrating.report = migrationReport(library, record, label, landed);
     migrating.end = end;
     // The iBroadcast sign-in ends on iBroadcast's side once nothing is left that "Try again" could import.
     if (end === 'finished' && connection.kind === 'ibroadcast' && migrating.report.notImported.length === 0) {

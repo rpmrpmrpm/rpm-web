@@ -68,8 +68,7 @@ export function albumBatches(tracks: readonly SourceTrack[]): SourceTrack[][] {
   const order: SourceTrack[][] = [];
   const byKey = new Map<string, SourceTrack[]>();
   for (const track of tracks) {
-    const artist = track.albumArtist.trim() ? track.albumArtist : track.artist;
-    const key = `${artist.trim().toLowerCase()}\u0001${track.album.trim().toLowerCase()}`;
+    const key = albumKey(track);
     let album = byKey.get(key);
     if (!album) {
       album = [];
@@ -79,6 +78,13 @@ export function albumBatches(tracks: readonly SourceTrack[]): SourceTrack[][] {
     album.push(track);
   }
   return order;
+}
+
+// The album a track is on: the album artist (the artist when there is none) and the album, trimmed and in
+// lower case. Tracks with no album are batched by their artist.
+export function albumKey(track: SourceTrack): string {
+  const artist = track.albumArtist.trim() ? track.albumArtist : track.artist;
+  return `${artist.trim().toLowerCase()}\u0001${track.album.trim().toLowerCase()}`;
 }
 
 // Whether a file holds lossless audio, by its type.

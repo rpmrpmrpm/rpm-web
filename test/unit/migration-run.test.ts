@@ -5,6 +5,7 @@ import { albumBatches, estimate, mergeDetails } from '../../src/migration/merge'
 import { deviceId, tagRule, type RemoteFile, type SourceKind, type SourceLibrary, type SourceTrack } from '../../src/migration/model';
 import type { TrackTags } from '../../src/import/queue';
 import { MemoryRecordStore, MigrationRecord } from '../../src/migration/record';
+import { migrationReport } from '../../src/migration/report';
 import { runMigration, type CatalogueTrack, type MigrationCloud, type RunProgress, type TrackImporter } from '../../src/migration/run';
 import { ServerBlocked, SignInExpired, type MediaServer } from '../../src/migration/server';
 
@@ -439,6 +440,91 @@ describe('the web import run', () => {
 
     expect(cloud.lists).toHaveLength(1);
     expect(cloud.lists[0]!.trackIds).toEqual(['id-A.flac', 'id-C.flac']);
+  });
+});
+
+// The desktop has the same cases (RPM.Core.Tests/Migration/MigrationRunTests.cs, "what the progress shows").
+describe('what the progress shows', () => {
+  const held = (title: string): CatalogueTrack =>
+    ({ rpmId: `cloud-${title}`, artist: 'Band', album: 'Record', title, durationSeconds: 200, extension: '.flac', favorite: false, rating: 0, addedAt: 0 });
+
+  it('shows the album in track order, with each track where it is', async () => {
+    const cloud = new FakeCloud();
+    cloud.tracks = [held('Three')];
+    const lib = library([
+      local('s3', 'Record', 'Three', { trackNumber: 3, year: 1998 }),
+      local('s1', 'Record', 'One', { trackNumber: 1, year: 1998 }),
+      local('s2', 'Record', 'Two', { trackNumber: 2, year: 1998 }),
+    ]);
+    const reports: RunProgress[] = [];
+
+    await run(lib, { cloud, skip: ['s2'], onProgress: (p) => reports.push(p) });
+
+    const first = reports.find((p) => p.album)!.album!;
+    expect([first.title, first.artist, first.year]).toEqual(['Record', 'Band', 1998]);
+    expect(first.tracks.map((t) => [t.number, t.title, t.state])).toEqual([[1, 'One', 'working'], [2, 'Two', 'waiting'], [3, 'Three', 'waiting']]);
+    // The track in the middle fails; the album goes on, and the card says which one is not in rpm.
+    const last = reports.filter((p) => p.stage === 'tracks').at(-1)!.album!;
+    expect(last.tracks.map((t) => t.state)).toEqual(['done', 'notimported', 'already']);
+  });
+
+  it('gives a track without an album a card of its own', async () => {
+    const reports: RunProgress[] = [];
+
+    await run(library([local('s1', '', 'One'), local('s2', '', 'Two')]), { onProgress: (p) => reports.push(p) });
+
+    const cards = reports.flatMap((p) => (p.album ? [p.album] : []));
+    expect(cards.every((c) => c.tracks.length === 1)).toBe(true);
+    expect([...new Set(cards.map((c) => c.title))]).toEqual(['One', 'Two']);
+  });
+
+  it('lists the albums that land, newest first', async () => {
+    const lib = library([local('a1', 'First', 'One'), local('b1', 'Second', 'Two'), local('c1', 'Gone', 'Three'), local('d1', '', 'Loose')]);
+    const reports: RunProgress[] = [];
+
+    await run(lib, { skip: ['c1'], onProgress: (p) => reports.push(p) });
+
+    const landed = reports.at(-1)!.landed;
+    // An album with nothing in rpm has not landed, and a track without an album is on no album.
+    expect(landed.map((a) => a.title)).toEqual(['Second', 'First']);
+    expect(landed[0]).toEqual(expect.objectContaining({ artist: 'Band', trackArtist: 'Band' }));
+  });
+
+  it('starts a continued run with the albums already in rpm', async () => {
+    const lib = library([local('a1', 'First', 'One'), local('b1', 'Second', 'Two'), local('c1', 'Third', 'Three')]);
+    const store = new MemoryRecordStore();
+    const stop = new AbortController();
+    const importer = new FakeImporter();
+    await run(lib, { store, importer, signal: stop.signal, onProgress: () => { if (importer.calls.length >= 1) stop.abort(); } });
+    const reports: RunProgress[] = [];
+
+    await run(lib, { store, importer, onProgress: (p) => reports.push(p) });
+
+    expect(reports[0]!.landed.map((a) => a.title)).toEqual(['First']);
+    expect(reports.at(-1)!.landed.map((a) => a.title)).toEqual(['Third', 'Second', 'First']);
+  });
+
+  it('builds the report: what came along over the tracks in rpm, and the albums that arrived', async () => {
+    const lib = library([local('a1', 'First', 'One', { rating: 8 }), local('b1', 'Second', 'Two', { rating: 6 })], { skipped: [{ what: 'Radio', reasonKey: 'Migration_SkipNotAFile' }] });
+    const reports: RunProgress[] = [];
+    const { record } = await run(lib, { skip: ['b1'], onProgress: (p) => reports.push(p) });
+
+    const report = migrationReport(lib, record, 'MusicBee', reports.at(-1)!.landed);
+
+    expect(report.counts).toEqual({ found: 2, imported: 1, alreadyInRpm: 0, notImported: 1, waiting: 0 });
+    expect(report.notImported).toEqual([{ sourceId: 'b1', what: 'Band - Two', reasonKey: 'Migration_ReasonFileNotFound', detail: '/Users/test/Music/Band/Second/Two.flac' }]);
+    expect([report.cameAlong.tracks, report.cameAlong.rated]).toEqual([1, 1]);
+    expect(report.arrived.map((a) => a.title)).toEqual(['First']);
+    expect(report.skipped).toEqual([{ what: 'Radio', reasonKey: 'Migration_SkipNotAFile' }]);
+  });
+
+  it('lists at most 48 albums', async () => {
+    const reports: RunProgress[] = [];
+
+    await run(library(Array.from({ length: 50 }, (_, i) => local(`s${i}`, `Album ${i}`, 'One'))), { onProgress: (p) => reports.push(p) });
+
+    expect(reports.at(-1)!.landed).toHaveLength(48);
+    expect(reports.at(-1)!.landed[0]!.title).toBe('Album 49');
   });
 });
 
