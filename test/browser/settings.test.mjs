@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 
 import { chromium } from 'playwright';
 
-import { serve } from './fixture.mjs';
+import { FILES, serve } from './fixture.mjs';
 
 const port = 8134;
 const site = `http://localhost:${port}`;
@@ -18,17 +18,30 @@ after(() => process.kill(-server.pid));
 const browser = await chromium.launch();
 after(() => browser.close());
 
-async function open() {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+async function open({ address = '/', viewport = { width: 1440, height: 900 }, files } = {}) {
+  const context = await browser.newContext({ viewport });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const problems = [];
   page.on('pageerror', (error) => problems.push(String(error)));
-  await serve(page, site);
-  await page.goto(site);
+  await page.addInitScript(() => localStorage.setItem('rpm-setup-done:screens', '1'));
+  await serve(page, site, files);
+  await page.goto(site + address);
   await page.waitForSelector('.rail, .tabs');
   return { page, problems, close: () => context.close() };
 }
+
+// Whether the card stands in the visible part of the box that scrolls it, and of the window.
+const planCardShown = (page) =>
+  page.waitForFunction(() => {
+    const card = [...document.querySelectorAll('section.card')].find((section) => section.querySelector('h4')?.textContent.includes('Supporter status'));
+    if (!card) return false;
+    const top = card.getBoundingClientRect().top;
+    let box = card.parentElement;
+    while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    const bounds = box ? box.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+    return top >= bounds.top - 1 && top < Math.min(bounds.bottom, innerHeight) - 40;
+  });
 
 const picture = (page) => page.$eval('.room .picture', (layer) => getComputedStyle(layer).backgroundImage);
 
@@ -94,22 +107,64 @@ test('a supporter streams the original until they choose a lower rate, and the n
 // The linked storage routes of the cloud. Routes added after serve are asked first.
 async function linkedRoutes(page, list) {
   const answer = (route, status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  const contents = {
+    '': [
+      { id: 'id:1', path: '/Music', name: 'Music' },
+      { id: 'id:3', path: '/Archive', name: 'Archive' },
+    ],
+    'id:3': [{ id: 'id:4', path: '/Archive/Live', name: 'Live' }],
+  };
   await page.route(`${site}/api/cloud/linked**`, (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname.replace('/api/', '');
     if (path === 'cloud/linked') return list(route);
     if (path === 'cloud/linked/dropbox/suggest') return answer(route, 200, { folders: [{ id: 'id:2', path: '/Rips', name: 'Rips' }] });
-    if (path === 'cloud/linked/dropbox/folders' && url.searchParams.get('parent') === 'id:3') return answer(route, 200, { folders: [{ id: 'id:4', path: '/Archive/Live', name: 'Live' }] });
-    if (path === 'cloud/linked/dropbox/folders')
-      return answer(route, 200, {
-        folders: [
-          { id: 'id:1', path: '/Music', name: 'Music' },
-          { id: 'id:3', path: '/Archive', name: 'Archive' },
-        ],
-      });
+    if (path === 'cloud/linked/dropbox/folders/contents') return answer(route, 200, { folders: contents[url.searchParams.get('parent') ?? ''] ?? [], files: [] });
+    if (path === 'cloud/linked/dropbox/folders/tally') return answer(route, 200, { tracks: 12, bytes: 400000000, complete: true });
     return answer(route, 404, {});
   });
 }
+
+test('the website opens the app at /?supporter, and Settings opens at the plan card', async () => {
+  const { page, problems, close } = await open({ address: '/?supporter' });
+  await page.waitForSelector('[role=dialog][aria-label="Settings"]');
+  await planCardShown(page);
+  assert.equal(new URL(page.url()).search, '');
+
+  // The ask is used once: the page loaded again opens on the library.
+  await page.reload();
+  await page.waitForSelector('.rail');
+  await page.waitForTimeout(500);
+  assert.equal(await page.$('[role=dialog][aria-label="Settings"]'), null);
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+test('on a phone, an empty library lands on Import and a small collection on Albums', async () => {
+  const phone = { width: 390, height: 844 };
+  const tabOn = async (page) => (await page.textContent('.tabs button.on')).trim();
+  for (const [files, landing] of [
+    [[], 'Import'],
+    [FILES.slice(0, 10), 'Albums'],
+  ]) {
+    const { page, problems, close } = await open({ viewport: phone, files });
+    await page.waitForFunction((name) => document.querySelector('.tabs button.on')?.textContent.trim().endsWith(name), landing);
+    await page.waitForTimeout(500);
+    assert.match(await tabOn(page), new RegExp(`${landing}$`));
+    assert.deepEqual(problems, []);
+    await close();
+  }
+});
+
+test('on a phone with an empty library, /?supporter opens the Account tab at the plan card', async () => {
+  const { page, problems, close } = await open({ address: '/?supporter', viewport: { width: 390, height: 844 }, files: [] });
+  await planCardShown(page);
+  // The first run on an empty library does not move the tab away from the plan card.
+  await page.waitForTimeout(500);
+  assert.match((await page.textContent('.tabs button.on')).trim(), /Account$/);
+  assert.deepEqual(problems, []);
+  await close();
+});
 
 test('the cloud page lists linked storage, and the folders open over Settings', async () => {
   const { page, problems, close } = await open();
@@ -125,20 +180,24 @@ test('the cloud page lists linked storage, and the folders open over Settings', 
   assert.match(rows[2], /Google Drive.*Coming later/);
 
   await page.click('.accounts li >> nth=0 >> button:has-text("Folders")');
-  const picker = '[role=dialog][aria-label="Folders in Dropbox"]';
-  await page.waitForSelector(`${picker} label:has-text("/Rips")`);
-  await page.waitForSelector(`${picker} .tree label:has-text("Archive")`);
-  const ticks = () => page.$$eval(`${picker} label`, (labels) => labels.map((label) => `${label.textContent.trim()}:${label.querySelector('input').checked}`));
-  assert.deepEqual(await ticks(), ['/Music:true', '/Rips:false', 'Music:true', 'Archive:false']);
+  // The left pane: the suggested folders by their path, then the folders of the drive as a tree, whose rows
+  // have an opener.
+  const picker = '[role=dialog][aria-label="Dropbox"]';
+  const folderRows = `${picker} .panes > .pane:first-child .row`;
+  const treeRow = (name) => `${folderRows}:has(.opener):has(input[aria-label="${name}"])`;
+  await page.waitForSelector(`${folderRows}:has(input[aria-label="Rips"])`);
+  await page.waitForSelector(treeRow('Archive'));
+  const ticks = () => page.$$eval(folderRows, (all) => all.map((row) => `${row.querySelector('.name').textContent.trim()}:${row.querySelector('input').checked}`));
+  assert.deepEqual(await ticks(), ['Music:true', 'Rips:false', 'Music:true', 'Archive:false']);
 
   // Both boxes of a folder follow one tick.
-  await page.click(`${picker} .tree label:has-text("Music") input`);
-  assert.deepEqual(await ticks(), ['/Music:false', '/Rips:false', 'Music:false', 'Archive:false']);
+  await page.click(`${treeRow('Music')} label.tick`);
+  assert.deepEqual(await ticks(), ['Music:false', 'Rips:false', 'Music:false', 'Archive:false']);
 
   // A folder opens one level, with its folders under it.
-  await page.click(`${picker} .tree li:has-text("Archive") button[aria-expanded=false]`);
-  await page.waitForSelector(`${picker} .tree label:has-text("Live")`);
-  assert.equal(await page.$eval(`${picker} .tree li:has-text("Archive") button`, (key) => key.getAttribute('aria-expanded')), 'true');
+  await page.click(`${treeRow('Archive')} button.opener[aria-expanded=false]`);
+  await page.waitForSelector(treeRow('Live'));
+  assert.equal(await page.$eval(`${treeRow('Archive')} button.opener`, (key) => key.getAttribute('aria-expanded')), 'true');
 
   // Escape closes the picker and leaves Settings open.
   await page.keyboard.press('Escape');
@@ -156,12 +215,13 @@ test('the folder picker ticks no folder past the limit of the cloud', async () =
 
   await settings(page, 'Cloud');
   await page.click('.accounts li >> nth=0 >> button:has-text("Folders")');
-  const picker = '[role=dialog][aria-label="Folders in Dropbox"]';
-  await page.waitForSelector(`${picker} label:has-text("/Rips")`);
+  const picker = '[role=dialog][aria-label="Dropbox"]';
+  const rips = `${picker} .panes > .pane:first-child .row:has(input[aria-label="Rips"])`;
+  await page.waitForSelector(rips);
 
-  await page.click(`${picker} label:has-text("/Rips") input`);
+  await page.click(`${rips} label.tick`);
   await page.waitForSelector(`${picker} >> text=You can choose up to 50 folders.`);
-  assert.equal(await page.$eval(`${picker} label:has-text("/Rips") input`, (box) => box.checked), false);
+  assert.equal(await page.$eval(`${rips} input`, (box) => box.checked), false);
   assert.deepEqual(problems, []);
   await close();
 });

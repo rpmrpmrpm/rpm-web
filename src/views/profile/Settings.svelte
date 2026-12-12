@@ -2,7 +2,7 @@
   // Settings, as the desktop's window has them: a rail beside a page. Only the pages the web app has are on
   // the rail. On a phone the same pages stand under the Account tab.
   import { byteSize } from '../../library/bytes';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
 
   import type { Person } from '../../api/community';
   import { avatarBytes, type NameOutcome, type Profile } from '../../api/profile';
@@ -33,12 +33,17 @@
     ['catalog', icons.book, 'Settings_Catalog'],
   ];
 
-  // Settings goes to a page asked for from outside it, also when it is already open, and clears the ask.
-  let page = $state<Page>(settingsAsked.page ?? 'profile');
+  // Settings goes to a place asked for from outside it, also when it is already open, and clears the ask.
+  // The plan card is on the profile page, and it is scrolled into view once that page is drawn.
+  const pageFor = (asked: 'cloud' | 'plan'): Page => (asked === 'plan' ? 'profile' : asked);
+  let page = $state<Page>(settingsAsked.page ? pageFor(settingsAsked.page) : 'profile');
+  let planCard = $state<HTMLElement>();
   $effect(() => {
-    if (!settingsAsked.page) return;
-    page = settingsAsked.page;
+    const asked = settingsAsked.page;
+    if (!asked) return;
+    page = pageFor(asked);
     settingsAsked.page = null;
+    if (asked === 'plan') void tick().then(() => planCard?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   });
   let quota = $state<CloudQuota | null>(null);
   let quotaFailed = $state(false);
@@ -335,7 +340,7 @@
         {/if}
       </section>
 
-      <section class="card">
+      <section class="card" bind:this={planCard}>
         <h4><i class="icon">{icons.heart}</i>{text('Rpm_Profile_Plan')}</h4>
         {#if user?.store}
           <SupporterBadge />

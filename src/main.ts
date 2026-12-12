@@ -8,6 +8,8 @@ import { endOpening } from './opening';
 import { captureCrashes, sendHeldCrashes } from './report/report';
 import { settingsAsked } from './state.svelte';
 import { chooseLanguage, loadStrings, pickedLanguage } from './strings/loc';
+import { asksForPlan, PlanAsk } from './views/profile/supporter-ask';
+import { browserStores } from './views/setup/setup';
 
 captureCrashes();
 
@@ -17,6 +19,11 @@ if (import.meta.env.DEV && location.pathname === '/auth' && location.hostname ==
   location.replace(`http://localhost:${location.port}/auth${location.search}`);
   await new Promise(() => {});
 }
+
+// The supporter pages of the website open the app at /?supporter, for the plan card in Settings. The ask is
+// taken off the address and kept for this tab until the person is signed in.
+const planAsk = new PlanAsk(location.search, browserStores().tab);
+if (asksForPlan(location.search)) history.replaceState(null, '', '/');
 
 // Discogs sends the browser back here, to a tab of its own. The tab the person came from hears about it.
 if (new URLSearchParams(location.search).has('discogs')) {
@@ -71,6 +78,12 @@ function accountChanged() {
 }
 session.onChange(accountChanged);
 
+// Opens the plan card the first time the person is signed in, at once or after a sign-in.
+const openPlanWhenSignedIn = () => {
+  if (planAsk.signedIn(session.state === 'signed-in')) settingsAsked.page = 'plan';
+};
+session.onChange(openPlanWhenSignedIn);
+
 // The address of the page that finishes a social sign-in carries the one-time code in its fragment.
 // It is taken off the address straight away, so it does not stay in the history.
 if (location.pathname === '/signed-in') {
@@ -90,6 +103,7 @@ if (import.meta.env.DEV && location.pathname === '/auth') {
 if (session.state === 'restoring') await session.restore();
 if (session.state === 'signed-in') void sendHeldCrashes(api);
 if (linkKept && session.state === 'signed-in') settingsAsked.page = 'cloud';
+openPlanWhenSignedIn();
 
 // The interface fades in once it has something to show: the sign-in, or the records.
 const libraryShown = () => session.state !== 'signed-in' || (catalogue.state !== 'opening' && catalogue.state !== 'reading');

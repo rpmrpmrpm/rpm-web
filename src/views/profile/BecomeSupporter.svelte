@@ -12,5 +12,5 @@
 {#if kind === 'slider'}
   <SupporterStops />
 {:else}
-  <button class="tool" type="button" onclick={() => (settingsAsked.page = 'profile')}>{text('Cloud_BecomeSupporter')}</button>
+  <button class="tool" type="button" onclick={() => (settingsAsked.page = 'plan')}>{text('Cloud_BecomeSupporter')}</button>
 {/if}

@@ -65,10 +65,10 @@ export const room = $state({
   colour: null as string | null,
 });
 
-// A page of Settings asked for from outside it: the cloud page, when a link of Dropbox or OneDrive came
-// back to this tab, or the profile page, for its plan card. Shell opens Settings, and Settings goes to the
-// page and clears it.
-export const settingsAsked = $state({ page: null as 'cloud' | 'profile' | null });
+// A place in Settings asked for from outside it: the cloud page, when a link of Dropbox or OneDrive came
+// back to this tab, or the plan card on the profile page, from a Become a supporter link here or on the
+// website. Shell opens Settings, and Settings goes there and clears the ask.
+export const settingsAsked = $state({ page: null as 'cloud' | 'plan' | null });
 
 export const library = $state({
   albums: [] as CloudAlbum[],

@@ -80,16 +80,21 @@
 
   const layout = $derived(width >= WIDE ? 'wide' : width >= 700 ? 'medium' : 'narrow');
 
-  // A collection too small for Home opens on the library, where the music is. Once, so it never undoes a choice.
+  // Where the app lands once the library has first been read. An empty library starts at Import, which is
+  // what there is to do, and a collection too small for Home opens on the library, where the music is. Decided
+  // once, so it never undoes a choice. On a phone the tab moves only from the tab the app opens on: a tab the
+  // person chose, or the Account tab opened for Settings, stays.
   let landed = false;
 
   $effect(() => {
     if (landed || library.state !== 'ready') return;
     landed = true;
-    if (library.albums.length >= SMALLEST_HOME) return;
+    const albums = library.albums.length;
+    if (albums >= SMALLEST_HOME) return;
     mode = 'albums';
     shownMode = 'albums';
-    tab = 'library';
+    if (albums === 0) moveLeft('import');
+    if (tab === 'home') tab = albums === 0 ? 'import' : 'library';
   });
 
   function moveLeft(next: Left) {
@@ -182,17 +187,6 @@
     if (!settingsAsked.page) return;
     if (layout === 'narrow') tab = 'profile';
     else settingsOpen = true;
-  });
-
-  // A first run on an empty library starts at Import, which is what there is to do.
-  let started = false;
-  $effect(() => {
-    if (started || library.state !== 'ready') return;
-    started = true;
-    if (library.albums.length === 0) {
-      moveLeft('import');
-      tab = 'import';
-    }
   });
 </script>
 
