@@ -25,8 +25,17 @@ const read = (page) => page.evaluate(() => ({
   signs: window.signs,
 }));
 
+// Every browser a test opened is closed after it, also when the test failed before its own close. An open
+// browser keeps this file running after its last test, and the files after it never start.
+const opened = new Set();
+test.afterEach(async () => {
+  for (const browser of opened) await browser.close().catch(() => {});
+  opened.clear();
+});
+
 async function open(engine, options) {
   const browser = await engine.launch(options);
+  opened.add(browser);
   const page = await browser.newPage();
   const problems = [];
   page.on('pageerror', (error) => problems.push(String(error)));
