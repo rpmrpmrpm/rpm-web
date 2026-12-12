@@ -57,6 +57,14 @@ type Tally = { found: number; imported: number; alreadyInRpm: number; notImporte
 const counted = (row: TrackRow): keyof Tally | null =>
   row.state === 'imported' ? 'imported' : row.state === 'already' ? 'alreadyInRpm' : row.state === 'notimported' && row.attempts >= MAX_ATTEMPTS ? 'notImported' : null;
 
+// The store of a record that is only read (MigrationRecord.countsOf). Writing to it is a mistake, so it says so.
+const READ_ONLY: RecordStore = {
+  load: () => Promise.reject(new Error('This record is only read.')),
+  save: () => Promise.reject(new Error('This record is only read.')),
+  list: () => Promise.reject(new Error('This record is only read.')),
+  remove: () => Promise.reject(new Error('This record is only read.')),
+};
+
 export class MigrationRecord {
   playlistOutcomes: PlaylistOutcome[] = [];
 
@@ -93,6 +101,12 @@ export class MigrationRecord {
     const { key } = await MigrationRecord.keys(userId, library);
     const state = await store.load(key);
     return state && state.finishedAt === 0 ? new MigrationRecord(store, state).counts() : null;
+  }
+
+  // The counts of a stored import, such as an unfinished one the list of apps offers to continue. It changes
+  // nothing: the record it makes to count with has no store to write to.
+  static countsOf(state: RecordState) {
+    return new MigrationRecord(READ_ONLY, state).counts();
   }
 
   // The names of the other source libraries that brought tracks into this account. Each one counts its plays

@@ -99,4 +99,6 @@ export const icons = {
   unlink: '\uf127',
   signIn: '\uf2f6',
   dot: '\uf111',
+  clock: '\uf017',
+  arrowUp: '\uf062',
 } as const;

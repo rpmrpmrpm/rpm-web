@@ -548,6 +548,19 @@ describe('the record of an import', () => {
     expect(await MigrationRecord.unfinished(store, 'user-1', lib)).toBeNull();
   });
 
+  it('counts a stored import for the card that offers to continue it, without opening it', async () => {
+    const store = new MemoryRecordStore();
+    const lib = library([local('s1', 'Record', 'One'), local('s2', 'Record', 'Two'), local('s3', 'Record', 'Three')]);
+    const record = await MigrationRecord.open(store, 'user-1', lib);
+    record.addFound(['s1', 's2', 's3']);
+    record.note('s1', 'imported', 'id-1');
+    record.note('s2', 'already', 'id-2');
+    await record.flush();
+
+    const [stored] = await store.list('user-1:');
+    expect(MigrationRecord.countsOf(stored!)).toEqual({ found: 3, imported: 1, alreadyInRpm: 1, notImported: 0, waiting: 1 });
+  });
+
   it('starts over by checking every track again, and keeps the playlists it made', async () => {
     const store = new MemoryRecordStore();
     const lib = library([local('s1', 'Record', 'One'), local('s2', 'Record', 'Two')]);

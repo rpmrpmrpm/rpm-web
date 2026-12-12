@@ -19,8 +19,9 @@ import type { MediaServer } from '../../../migration/server';
 import { SubsonicServer, type SubsonicLogin } from '../../../migration/subsonic';
 import { text } from '../../../strings/loc';
 
+// files: the names of the library file or the playlist files, which the window shows at the right of its band.
 export type Connection =
-  | { kind: 'musicbee' | 'itunes' | 'playlistfiles'; picked: Map<string, PickedFile> }
+  | { kind: 'musicbee' | 'itunes' | 'playlistfiles'; picked: Map<string, PickedFile>; files: string[] }
   | { kind: 'jellyfin'; session: JellyfinSession }
   | { kind: 'plex'; server: PlexServerChoice; connection: string }
   | { kind: 'navidrome'; login: SubsonicLogin }
