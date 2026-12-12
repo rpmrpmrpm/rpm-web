@@ -36,6 +36,8 @@ export interface LibraryFacts {
   rated: number;
   favourites: number;
   plays: number;
+  lastPlayed: number; // tracks with a date last played
+  added: number; // tracks with a date added
   playlists: number;
   topArtists: ArtistTally[];
   topByPlays: boolean;
@@ -72,6 +74,8 @@ export function libraryFacts(library: SourceLibrary, only?: ReadonlySet<string>)
   let plays = 0;
   let rated = 0;
   let favourites = 0;
+  let lastPlayed = 0;
+  let added = 0;
 
   for (const track of tracks) {
     seconds += track.durationSeconds;
@@ -79,6 +83,8 @@ export function libraryFacts(library: SourceLibrary, only?: ReadonlySet<string>)
     plays += track.plays;
     if (track.rating > 0) rated++;
     if (track.favorite) favourites++;
+    if (track.lastPlayed) lastPlayed++;
+    if (track.added) added++;
 
     const album = key(track.album);
     if (album) albums.add(`${key(blank(track.albumArtist) ? track.artist : track.albumArtist)}|${album}`);
@@ -114,6 +120,8 @@ export function libraryFacts(library: SourceLibrary, only?: ReadonlySet<string>)
     rated,
     favourites,
     plays,
+    lastPlayed,
+    added,
     playlists: library.playlists.length,
     topArtists,
     topByPlays,

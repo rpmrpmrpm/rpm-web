@@ -463,6 +463,7 @@ describe('what the progress shows', () => {
     const first = reports.find((p) => p.album)!.album!;
     expect([first.title, first.artist, first.year]).toEqual(['Record', 'Band', 1998]);
     expect(first.tracks.map((t) => [t.number, t.title, t.state])).toEqual([[1, 'One', 'working'], [2, 'Two', 'waiting'], [3, 'Three', 'waiting']]);
+    expect(first.tracks.map((t) => t.bytes)).toEqual([100, 100, 100]);
     // The track in the middle fails; the album goes on, and the card says which one is not in rpm.
     const last = reports.filter((p) => p.stage === 'tracks').at(-1)!.album!;
     expect(last.tracks.map((t) => t.state)).toEqual(['done', 'notimported', 'already']);

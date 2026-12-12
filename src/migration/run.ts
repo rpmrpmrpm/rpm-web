@@ -74,10 +74,11 @@ export type Stage = 'tracks' | 'playlists' | 'finishing' | 'waiting';
 // again is tried later in the run.
 export type AlbumTrackState = 'waiting' | 'working' | 'done' | 'already' | 'notimported';
 
-// One track on the album card. number is 0 when the source gives none.
+// One track on the album card. number is 0 when the source gives none; bytes is the size the source gives.
 export interface AlbumTrackNow {
   number: number;
   title: string;
+  bytes: number;
   state: AlbumTrackState;
 }
 
@@ -207,6 +208,7 @@ export async function runMigration(options: RunOptions): Promise<RunEnd> {
       tracks: card.tracks.map((t) => ({
         number: t.trackNumber,
         title: t.title,
+        bytes: t.sizeBytes,
         state: t.sourceId === card!.working ? 'working' : cardState(record.stateOf(t.sourceId)),
       })),
     };

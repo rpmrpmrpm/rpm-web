@@ -51,10 +51,14 @@ describe('the facts of a library', () => {
 
   it('counts what comes along', () => {
     const facts = libraryFacts(library(
-      [track('1', 'A', 'x', { rating: 8, plays: 3 }), track('2', 'A', 'x', { favorite: true, plays: 4 }), track('3', 'A', 'x', { rating: 2, favorite: true })],
+      [
+        track('1', 'A', 'x', { rating: 8, plays: 3, lastPlayed: new Date('2020-01-01') }),
+        track('2', 'A', 'x', { favorite: true, plays: 4, added: new Date('2010-01-01') }),
+        track('3', 'A', 'x', { rating: 2, favorite: true, added: new Date('2015-01-01') }),
+      ],
       [list('Mix', []), list('Party', ['Parties'])],
     ));
-    expect([facts.rated, facts.favourites, facts.plays, facts.playlists]).toEqual([2, 2, 7, 2]);
+    expect([facts.rated, facts.favourites, facts.plays, facts.lastPlayed, facts.added, facts.playlists]).toEqual([2, 2, 7, 1, 2, 2]);
   });
 
   it('lists the most played artists when the library has plays', () => {
