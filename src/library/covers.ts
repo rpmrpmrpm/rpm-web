@@ -71,7 +71,7 @@ export class Covers {
     }
   }
 
-  private async load(key: string, stamp: number, edge: number): Promise<string | null> {
+  private async load(key: string, stamp: number, edge: number): Promise<string> {
     const address = `/covers/${key}/${stamp}/${edge}`;
     const cache = 'caches' in globalThis ? await caches.open(CACHE) : null;
     const kept = await cache?.match(address);
@@ -80,9 +80,10 @@ export class Covers {
     const answer = await this.turn(async () => {
       const signed = await this.api.json(`cloud/art/${key}?size=${edge}`, (raw) => raw as { url: string });
       const picture = await fetch(signed.url);
-      return picture.ok ? picture.blob() : null;
+      // A picture that could not be fetched is not "no cover": find forgets this answer and asks again.
+      if (!picture.ok) throw new Error(`The cover could not be fetched (${picture.status})`);
+      return picture.blob();
     });
-    if (!answer) return null;
 
     await cache?.put(address, new Response(answer));
     return URL.createObjectURL(answer);
@@ -116,14 +117,20 @@ export class Covers {
 
   // A blob address for the album's cover, or null when the store holds none.
   async url(album: CloudAlbum, edge: number): Promise<string | null> {
-    const address = await this.find(album, edge);
+    const address = await this.find(await coverSpellings(album.tracks), edge);
     const id = `${album.key}/${edge}`;
     if (address) this.ready.set(id, address);
     else this.ready.delete(id);
     return address;
   }
 
-  private async find(album: CloudAlbum, edge: number): Promise<string | null> {
+  // A blob address for the cover stored under the first of these keys the store holds, or null when it holds
+  // none. For an album that is not in the catalogue yet, such as one an import has just added.
+  urlOf(spellings: readonly string[], edge: number): Promise<string | null> {
+    return this.find(spellings, edge);
+  }
+
+  private async find(spellings: readonly string[], edge: number): Promise<string | null> {
     let index: Map<string, number>;
     try {
       index = await this.stored();
@@ -131,7 +138,7 @@ export class Covers {
       return null;
     }
 
-    for (const key of await coverSpellings(album.tracks)) {
+    for (const key of spellings) {
       const stamp = index.get(key);
       if (stamp === undefined) continue;
 
