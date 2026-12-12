@@ -3,8 +3,11 @@
 </script>
 
 <script lang="ts">
-  // The right pane: which view of the collection is showing, and a record opened from it.
+  // The right pane: which view of the collection is showing, and a record opened from it. Every view stands on a
+  // library that has been read: until then the pane shows the wait or the failure, whichever view was asked for.
+  import { catalogue } from '../../app';
   import type { CloudAlbum } from '../../library/albums';
+  import { library } from '../../state.svelte';
   import { text } from '../../strings/loc';
   import AlbumSheet from './AlbumSheet.svelte';
   import ArtistsView from './ArtistsView.svelte';
@@ -12,6 +15,7 @@
   import GenresView from './GenresView.svelte';
   import HomeView from './HomeView.svelte';
   import PlaylistsView from './PlaylistsView.svelte';
+  import RecordSpinner from './RecordSpinner.svelte';
   import { pages, toWall, type LibraryMode } from './pages.svelte';
   import { asked } from './record-menu.svelte';
 
@@ -55,7 +59,17 @@
     </div>
   {/if}
   <div class="view">
-    {#if asked.opening && !compact}
+    {#if library.state === 'failed'}
+      <div class="wait">
+        <p>{text('Rpm_Library_Error')}</p>
+        <button class="glass-button" onclick={() => catalogue.refresh()}>{text('Rpm_Library_Retry')}</button>
+      </div>
+    {:else if library.state !== 'ready'}
+      <div class="wait">
+        <RecordSpinner size={52} />
+        {#if library.state === 'reading'}<p>{text('Tv_Library_ReadingCount', library.read)}</p>{/if}
+      </div>
+    {:else if asked.opening && !compact}
       <AlbumSheet album={asked.opening} onBack={() => (asked.opening = null)} />
     {:else if mode === 'home'}
       <HomeView {onOpen} {onImport} />
@@ -107,5 +121,22 @@
   .view {
     flex: 1;
     min-height: 0;
+  }
+
+  /* In the middle of the pane, as the desktop's LibraryBusy. */
+  .wait {
+    display: grid;
+    gap: 10px;
+    place-content: center;
+    justify-items: center;
+    height: 100%;
+    padding: 24px 16px;
+    box-sizing: border-box;
+    color: var(--text-soft);
+    text-align: center;
+  }
+
+  .wait p {
+    margin: 0;
   }
 </style>

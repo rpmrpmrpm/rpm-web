@@ -116,7 +116,7 @@
             </div>
           {/each}
         </div>
-      {:else if library.state === 'ready' && !heart.only}
+      {:else if !heart.only}
         <p class="empty">{text('Artists_Empty')}</p>
       {/if}
     </div>

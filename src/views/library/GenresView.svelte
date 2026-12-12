@@ -122,7 +122,7 @@
           <GenreCard name={shown(genre.name)} act={actOf(genre)} albums={genre.albums.length} art={table[genre.name]} onOpen={() => (pages.genre = genre.name)} />
         {/each}
       </div>
-    {:else if library.state === 'ready'}
+    {:else}
       <p class="empty">{text('Genres_Empty')}</p>
     {/if}
   </div>

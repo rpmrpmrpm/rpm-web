@@ -10,7 +10,6 @@
   import AlbumList, { type AlbumGrouping } from './AlbumList.svelte';
   import AlbumWall from './AlbumWall.svelte';
   import TrackTable from './TrackTable.svelte';
-  import RecordSpinner from './RecordSpinner.svelte';
   import HeartKey from './HeartKey.svelte';
   import SizeSlider from './SizeSlider.svelte';
   import { collection, pickView, type CollectionView } from './view.svelte';
@@ -144,7 +143,7 @@
   <header>
     <div class="titles">
       <h2 class="heading">{text('Library_Title')}</h2>
-      <p class="pane-line">{library.state === 'ready' ? stats : ''}</p>
+      <p class="pane-line">{stats}</p>
     </div>
 
     <div class="tools">
@@ -177,7 +176,7 @@
     </div>
   {/if}
 
-  {#if library.state === 'ready' && library.albums.length > 0}
+  {#if library.albums.length > 0}
     {#if view === 'table'}
       <TrackTable tracks={allTracks} />
     {:else if view === 'list'}
@@ -185,18 +184,11 @@
     {:else}
       <AlbumWall albums={shown} {target} {compact} />
     {/if}
-  {:else if library.state === 'ready'}
+  {:else}
     <div class="message">
       <p>{text('Web_LibraryEmpty')}</p>
       <button class="glass-button primary" onclick={onImport}>{text('Queue_Title')}</button>
     </div>
-  {:else if library.state === 'failed'}
-    <div class="message">
-      <p>{text('Rpm_Library_Error')}</p>
-      <button class="glass-button" onclick={() => catalogue.refresh()}>{text('Rpm_Library_Retry')}</button>
-    </div>
-  {:else if library.state === 'reading'}
-    <div class="message"><RecordSpinner size={52} /><p>{text('Tv_Library_ReadingCount', library.read)}</p></div>
   {/if}
 </div>
 

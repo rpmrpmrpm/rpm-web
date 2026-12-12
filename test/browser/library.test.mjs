@@ -56,7 +56,9 @@ const dossier = {
   albumArticle: { title: 'Dummy (album)', text: 'Dummy is the debut album.', url: 'https://en.wikipedia.org/wiki/Dummy_(album)', language: 'en' },
 };
 
-async function open(viewport = { width: 1440, height: 900 }, words = {}) {
+// listing answers the first read of the library in place of FILES, to hold it or fail it. With one given, open does not
+// wait for the covers.
+async function open(viewport = { width: 1440, height: 900 }, words = {}, listing = null) {
   const page = await browser.newPage({ viewport });
   page.setDefaultTimeout(6000);
   const problems = [];
@@ -80,7 +82,7 @@ async function open(viewport = { width: 1440, height: 900 }, words = {}) {
     const url = new URL(route.request().url());
     const path = url.pathname.replace('/api/', '');
     const method = route.request().method();
-    if (path === 'cloud/list') return answer(route, 200, { files: FILES, nextCursor: null });
+    if (path === 'cloud/list') return listing ? listing(route, answer) : answer(route, 200, { files: FILES, nextCursor: null });
     if (path === 'cloud/playlists') return answer(route, 200, { playlists });
     if (path === 'cloud/moodlists') return moodlists.length ? answer(route, 200, { lists: moodlists }) : answer(route, 404);
     if (path === 'cloud/track-plays') return answer(route, 200, { tracks: [] });
@@ -128,7 +130,7 @@ async function open(viewport = { width: 1440, height: 900 }, words = {}) {
 
   await page.goto(site);
   await page.waitForSelector('.rail');
-  await page.waitForSelector('.card');
+  if (!listing) await page.waitForSelector('.card');
   return { page, playlists, moodlists, problems, marks, pushes, sheets, asked };
 }
 
@@ -139,6 +141,47 @@ async function search(page, words) {
   await page.click('.deck button[aria-label="Search your library"]');
   await page.fill('.spot input', words);
 }
+
+test('the right pane shows the turning record while the library is first read, on Home and on every other view', async () => {
+  let release;
+  const held = new Promise((done) => (release = done));
+  const { page } = await open(undefined, {}, async (route, answer) => {
+    await held;
+    return answer(route, 200, { files: FILES, nextCursor: null });
+  });
+  // Home is the view the app opens on.
+  await page.waitForSelector('.library .view .spinner');
+  assert.equal(await page.locator('.library .view .home').count(), 0);
+  for (const name of ['Albums', 'Artists', 'Genres', 'Playlists']) {
+    await rail(page, name);
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('.library .view .spinner').count(), 1, name);
+  }
+  release();
+  // A collection this small lands on Albums.
+  await page.waitForSelector('.library .view .card');
+  assert.equal(await page.locator('.library .view .spinner').count(), 0);
+  await page.close();
+});
+
+test('a first read that fails says so in the right pane, and Try again shows the turning record', async () => {
+  let fails = true;
+  let release;
+  const held = new Promise((done) => (release = done));
+  const { page } = await open(undefined, {}, async (route, answer) => {
+    if (fails) return answer(route, 500);
+    await held;
+    return answer(route, 200, { files: FILES, nextCursor: null });
+  });
+  await page.waitForSelector('.library .view :text("Couldn\'t reach your library.")');
+  assert.equal(await page.locator('.library .view .spinner').count(), 0);
+  fails = false;
+  await page.click('.library .view button:has-text("Try again")');
+  await page.waitForSelector('.library .view .spinner');
+  release();
+  await page.waitForSelector('.library .view .card');
+  await page.close();
+});
 
 test('the page names its icons, and each of them is there', async () => {
   const { page } = await open();

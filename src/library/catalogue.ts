@@ -106,6 +106,11 @@ export class Catalogue {
   private async readAll(): Promise<void> {
     const userId = this.userId;
     this.read = 0;
+    // Try again after a failed first read is a first read: the wait is on screen until it answers.
+    if (this.state === 'failed') {
+      this.state = 'reading';
+      this.changed();
+    }
     try {
       const tracks = await this.cloud.list((read) => {
         this.read = read;

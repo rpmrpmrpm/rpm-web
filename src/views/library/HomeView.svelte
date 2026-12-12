@@ -84,7 +84,7 @@
     {#if library.albums.length >= LEAST_ALBUMS}<p>{albumCount(library.albums.length)}</p>{/if}
   </header>
 
-  {#if library.state === 'ready' && library.albums.length < LEAST_ALBUMS}
+  {#if library.albums.length < LEAST_ALBUMS}
     {@const toGo = LEAST_ALBUMS - library.albums.length}
     <div class="gate">
       <svg class="ring" viewBox="0 0 188 188" role="presentation">

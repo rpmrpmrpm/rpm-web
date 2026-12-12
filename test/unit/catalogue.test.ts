@@ -71,6 +71,24 @@ describe('the catalogue', () => {
     expect(catalogue.state).toBe('failed');
   });
 
+  it('reads again after a failed first read as a first read, so the wait is on screen', async () => {
+    let fails = true;
+    let answer!: (tracks: CloudTrack[]) => void;
+    const list = () => (fails ? Promise.reject(new Error('down')) : new Promise<CloudTrack[]>((done) => (answer = done)));
+    const catalogue = new Catalogue({ list }, memoryStore());
+    await catalogue.open('u1');
+    expect(catalogue.state).toBe('failed');
+
+    fails = false;
+    const states: string[] = [];
+    catalogue.onChange(() => states.push(catalogue.state));
+    const again = catalogue.refresh();
+    expect(catalogue.state).toBe('reading');
+    answer([track('a')]);
+    await again;
+    expect(states).toEqual(['reading', 'ready']);
+  });
+
   it('shows a truly empty library as ready', async () => {
     const catalogue = new Catalogue({ list: async () => [] }, memoryStore());
     await catalogue.open('u1');
