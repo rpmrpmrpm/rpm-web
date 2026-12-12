@@ -136,7 +136,7 @@ function readTrack(t: Dict, trackId: string): SourceTrack | SourceSkip {
     albumArtist: str(t, 'Album Artist') ?? '',
     trackNumber: num(t, 'Track Number'),
     discNumber: num(t, 'Disc Number'),
-    year: 0,
+    year: num(t, 'Year'),
     genre: '',
     durationSeconds: num(t, 'Total Time') / 1000,
     sizeBytes: num(t, 'Size'),

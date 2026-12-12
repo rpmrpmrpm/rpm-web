@@ -158,7 +158,8 @@ function trackOf(item: Record<string, unknown>): SourceTrack | SourceSkip {
     albumArtist,
     trackNumber: num(item['index']),
     discNumber: num(item['parentIndex']),
-    year: 0,
+    // Plex keeps the year on the album.
+    year: num(item['parentYear']),
     genre: '',
     durationSeconds: num(item['duration']) / 1000,
     sizeBytes: size,

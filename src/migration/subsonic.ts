@@ -131,7 +131,7 @@ function trackOf(song: Record<string, unknown>): SourceTrack | SourceSkip {
     albumArtist: str(song['displayAlbumArtist']),
     trackNumber: num(song['track']),
     discNumber: num(song['discNumber']),
-    year: 0,
+    year: num(song['year']),
     genre: '',
     durationSeconds: num(song['duration']),
     sizeBytes: size,
