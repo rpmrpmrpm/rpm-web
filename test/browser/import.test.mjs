@@ -178,7 +178,7 @@ test('a real import through the workbench', { skip: !email, timeout: 300_000 }, 
     assert.equal((await ours(page)).length, 3);
 
     // Removed from the album page, after being asked.
-    await page.click('button:has-text("Delete from cloud") >> nth=0');
+    await page.click('button:has-text("Delete from rpm cloud") >> nth=0');
     await page.click('.ask button:text-is("Delete")');
     await page.waitForFunction((name) => ![...document.querySelectorAll('.card')].some((card) => card.textContent.includes(name)), album, { timeout: 30_000 });
     assert.equal((await ours(page)).length, 0);

@@ -97,7 +97,7 @@ test('on a computer the deck menu leads to the account and to feedback, and feed
   await page.click('.menu button:has-text("Settings")');
   await page.waitForSelector('[role=dialog] h3:has-text("Profile")');
   await page.click('[role=tab]:has-text("Cloud")');
-  await page.waitForSelector('h4:has-text("Cloud storage")');
+  await page.waitForSelector('h4:has-text("rpm cloud storage")');
   await page.keyboard.press('Escape');
 
   await page.click('.deck .side.end button:last-child');
