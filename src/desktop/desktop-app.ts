@@ -8,8 +8,8 @@ export type DownloadTarget = 'mac-arm64' | 'mac-x64' | 'mac-x64-macos12' | 'wind
 
 // The installers of the latest release. These are the same public files the website links, so every
 // account can download them. The address is the website's /get/ link, not the file on the update host:
-// the website counts the download, then sends the browser on to the file. A file name the website
-// does not list there is a 404, so these names must match its list.
+// the website sends the browser on to the file, so this link stays the same if the update host moves.
+// A file name the website does not list there is a 404, so these names must match its list.
 const INSTALLERS: Record<DownloadTarget, string> = {
   'mac-arm64': 'rpm-arm64.dmg',
   'mac-x64': 'rpm-x64.dmg',
