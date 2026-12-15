@@ -47,7 +47,8 @@ export function albumKey(
 // records, so each record gets a folder of its own. Nothing is added when the folder already has the album's
 // name, or when the track has no album name: those tracks stay in the folder, which is their album.
 // The album name loses its disc decoration, so the discs of a set are one album. RPM.Core's
-// CloudAlbumGrouping.LinkedPathFor is the same rule: change both. Null when the track has no path.
+// CloudAlbumGrouping.LinkedPathFor, the iPhone's AlbumGrouping.linkedPath and the Android apps'
+// AlbumWall.linkedPath are the same rule: change all four. Null when the track has no path.
 export function linkedPathOf(relativePath: string | null | undefined, album: string | null | undefined): string | null {
   if (blank(relativePath)) return null;
   const path = relativePath!.trim().replace(/\\/g, '/').replace(/^\/+/, '');
