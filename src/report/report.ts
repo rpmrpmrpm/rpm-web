@@ -42,22 +42,64 @@ const context = () => ({
 });
 
 export interface Feedback {
-  kind: 'problem' | 'idea';
+  kind: 'problem' | 'idea' | 'question';
   area: string;
   message: string;
   replyTo?: string | null;
 }
 
-// True when the report arrived. The caller keeps the text on screen when it did not.
-export async function sendFeedback(api: Api, feedback: Feedback): Promise<boolean> {
+// The ticket a report was filed as. The ticket id is also the secret part of the ticket's page.
+export interface SentTicket {
+  ticketId: string;
+  number: number;
+}
+
+// One of the signed-in account's tickets. status is 'new' while rpm has not answered, 'answered' or 'closed'.
+export interface TicketSummary {
+  ticketId: string;
+  number: number;
+  title: string;
+  status: string;
+  updatedAt: string;
+}
+
+// The page of a ticket on the website. It opens without signing in.
+export const ticketPage = (ticketId: string): string => `https://rpmrpmrpm.com/tickets/${encodeURIComponent(ticketId)}`;
+
+// The ticket the server filed, or null when the report did not arrive. The caller keeps the text on screen when it
+// did not. The server sends errorId for older builds; it is the same id as ticketId.
+export async function sendFeedback(api: Api, feedback: Feedback): Promise<SentTicket | null> {
   try {
-    await api.call('errors/feedback', {
+    const answer = await api.call('errors/feedback', {
       method: 'POST',
       body: { ...feedback, ...context(), recent: null, screenshotPng: null, atUtcTicks: utcTicks(new Date()) },
     });
-    return true;
+    const raw = (await answer.json()) as { ticketId?: unknown; errorId?: unknown; number?: unknown };
+    const ticketId = typeof raw.ticketId === 'string' && raw.ticketId ? raw.ticketId : typeof raw.errorId === 'string' && raw.errorId ? raw.errorId : null;
+    return ticketId ? { ticketId, number: typeof raw.number === 'number' ? raw.number : 0 } : null;
   } catch {
-    return false;
+    return null;
+  }
+}
+
+function readTickets(raw: unknown): TicketSummary[] {
+  if (!Array.isArray(raw)) throw new Error('The tickets are not a list.');
+  return raw.map((entry: Record<string, unknown>) => {
+    const { ticketId, number, title, status, updatedAt } = entry ?? {};
+    if (typeof ticketId !== 'string' || typeof number !== 'number' || typeof title !== 'string'
+      || typeof status !== 'string' || typeof updatedAt !== 'string') {
+      throw new Error('A ticket is missing a field.');
+    }
+    return { ticketId, number, title, status, updatedAt };
+  });
+}
+
+// The signed-in account's tickets, newest first. Null when they could not be read: an error is not "no tickets".
+export async function listTickets(api: Api): Promise<TicketSummary[] | null> {
+  try {
+    return await api.json('tickets', readTickets);
+  } catch {
+    return null;
   }
 }
 

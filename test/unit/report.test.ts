@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Api } from '../../src/api/http';
-import { captureCrashes, sendFeedback, sendHeldCrashes, setCrashConsent } from '../../src/report/report';
+import { captureCrashes, listTickets, sendFeedback, sendHeldCrashes, setCrashConsent } from '../../src/report/report';
 
 const memory = new Map<string, string>();
 const listeners = new Map<string, (event: unknown) => void>();
@@ -24,19 +24,58 @@ beforeEach(() => {
   captureCrashes();
 });
 
+const filed = () =>
+  new Response(JSON.stringify({ errorId: 't_0123456789abcdef01234567', ticketId: 't_0123456789abcdef01234567', number: 12 }));
+
 describe('feedback', () => {
-  it('sends what the server reads, and says it arrived', async () => {
-    const { api: client, call } = api();
-    expect(await sendFeedback(client, { kind: 'idea', area: 'library', message: 'hello' })).toBe(true);
+  it('sendFeedback returns the ticket', async () => {
+    const { api: client, call } = api(vi.fn(async () => filed()));
+    expect(await sendFeedback(client, { kind: 'question', area: 'cloud', message: 'hello' })).toEqual({
+      ticketId: 't_0123456789abcdef01234567',
+      number: 12,
+    });
     const [path, options] = call.mock.calls[0] as unknown as [string, { body: Record<string, unknown> }];
     expect(path).toBe('errors/feedback');
-    expect(options.body).toMatchObject({ kind: 'idea', message: 'hello', head: 'web', scope: 'full' });
+    expect(options.body).toMatchObject({ kind: 'question', message: 'hello', head: 'web', scope: 'full' });
     expect(options.body.atUtcTicks).toBeGreaterThan(6.3e17);
   });
 
   it('says so when it could not be sent, so the text stays on screen', async () => {
     const { api: client } = api(vi.fn(async () => { throw new Error('offline'); }));
-    expect(await sendFeedback(client, { kind: 'problem', area: 'other', message: 'x' })).toBe(false);
+    expect(await sendFeedback(client, { kind: 'problem', area: 'other', message: 'x' })).toBeNull();
+  });
+
+  it('reads no ticket from an answer without one', async () => {
+    const { api: client } = api(vi.fn(async () => new Response('{}')));
+    expect(await sendFeedback(client, { kind: 'problem', area: 'other', message: 'x' })).toBeNull();
+  });
+});
+
+describe('tickets', () => {
+  const json = (read: (raw: unknown) => unknown, raw: unknown) => read(raw);
+
+  it('listTickets reads the list, newest first as the server sends it', async () => {
+    const list = [
+      { ticketId: 't_0123456789abcdef01234567', number: 12, title: 'Can I upload FLAC?', status: 'answered', updatedAt: '2026-12-15T14:00:00+00:00' },
+      { ticketId: 't_89abcdef0123456701234567', number: 9, title: 'It keeps spinning.', status: 'new', updatedAt: '2026-12-14T09:30:00+00:00' },
+    ];
+    const client = { json: vi.fn(async (_path: string, read: (raw: unknown) => unknown) => json(read, list)) } as unknown as Api;
+    expect(await listTickets(client)).toEqual(list);
+    expect((client.json as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toBe('tickets');
+  });
+
+  it('listTickets returns an empty list when there are none', async () => {
+    const client = { json: vi.fn(async (_path: string, read: (raw: unknown) => unknown) => json(read, [])) } as unknown as Api;
+    expect(await listTickets(client)).toEqual([]);
+  });
+
+  it('listTickets returns null on failure, never an empty list', async () => {
+    const offline = { json: vi.fn(async () => { throw new Error('offline'); }) } as unknown as Api;
+    const garbled = { json: vi.fn(async (_path: string, read: (raw: unknown) => unknown) => json(read, { tickets: 'no' })) } as unknown as Api;
+    const partly = { json: vi.fn(async (_path: string, read: (raw: unknown) => unknown) => json(read, [{ ticketId: 't_1' }])) } as unknown as Api;
+    expect(await listTickets(offline)).toBeNull();
+    expect(await listTickets(garbled)).toBeNull();
+    expect(await listTickets(partly)).toBeNull();
   });
 });
 
