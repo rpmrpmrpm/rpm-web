@@ -518,6 +518,7 @@
 "Migration_ServerUnreachable": "Le serveur est injoignable. Vérifiez l'adresse.",
 "Migration_SignIn": "Se connecter",
 "Migration_SignInFailed": "Le serveur n'a pas accepté le nom d'utilisateur ou le mot de passe.",
+"Migration_SignInFirst": "Connectez-vous à votre compte {0} ci-dessous pour démarrer l'importation.",
 "Migration_SizeOf": "{0} sur {1}",
 "Migration_SkipIBroadcastList": "Une liste qu'iBroadcast remplit lui-même",
 "Migration_SkipInTrash": "Dans la corbeille d'iBroadcast",

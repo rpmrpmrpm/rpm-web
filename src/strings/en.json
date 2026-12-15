@@ -518,6 +518,7 @@
 "Migration_ServerUnreachable": "The server could not be reached. Check the address.",
 "Migration_SignIn": "Sign in",
 "Migration_SignInFailed": "The server did not accept the user name or password.",
+"Migration_SignInFirst": "Please sign in to your {0} account below to start the import.",
 "Migration_SizeOf": "{0} of {1}",
 "Migration_SkipIBroadcastList": "A list iBroadcast fills by itself",
 "Migration_SkipInTrash": "In the iBroadcast trash",

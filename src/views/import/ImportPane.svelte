@@ -7,6 +7,7 @@
   import { handlesOfDrop, pickedFromDrop, pickedFromHandles, pickedFromInput } from '../../import/pick';
   import { starterMusic } from '../../import/starter';
   import { allImported, tagsMissing, type ChipFilter, type ImportRow, type PickedFile, type QueueGroup } from '../../import/queue';
+  import { library } from '../../state.svelte';
   import { text } from '../../strings/loc';
   import { menuOn, openMenu, type MenuEntry } from '../menu/menu.svelte';
   import DesktopGet from '../shell/DesktopGet.svelte';
@@ -414,22 +415,25 @@
       <h3>{text('Queue_EmptyTitle')}</h3>
       <p>{text('Web_ImportEmptyHint')}</p>
       <div class="adds">
-        <label class="glass-button primary">{text('Web_ImportAddFiles')}<input type="file" multiple accept="audio/*,.flac,.m4a,.opus,.ogg,.oga,.wv,.wma,.aif,.aiff" hidden onchange={picked} /></label>
+        <label class="glass-button primary"><i class="icon">{icons.file}</i>{text('Web_ImportAddFiles')}<input type="file" multiple accept="audio/*,.flac,.m4a,.opus,.ogg,.oga,.wv,.wma,.aif,.aiff" hidden onchange={picked} /></label>
         {#if chooseFolder}
-          <button class="glass-button" onclick={addFolder}>{text('Web_ImportAddFolder')}</button>
+          <button class="glass-button" onclick={addFolder}><i class="icon">{icons.folderClosed}</i>{text('Web_ImportAddFolder')}</button>
         {:else if folderPicker}
-          <label class="glass-button">{text('Web_ImportAddFolder')}<input type="file" webkitdirectory hidden onchange={picked} /></label>
+          <label class="glass-button"><i class="icon">{icons.folderClosed}</i>{text('Web_ImportAddFolder')}<input type="file" webkitdirectory hidden onchange={picked} /></label>
         {/if}
-        <button class="glass-button" onclick={() => (migrationOpen = true)}>{text('AddMusic_OtherApp')}</button>
+        <button class="glass-button" onclick={() => (migrationOpen = true)}><i class="icon">{icons.swap}</i>{text('AddMusic_OtherApp')}</button>
       </div>
       {#if migrating.running}
         <button class="tool" onclick={() => (migrationOpen = true)}>{text('Migration_Status', migrating.label, migrating.progress ? migrating.progress.counts.imported + migrating.progress.counts.alreadyInRpm + migrating.progress.counts.notImported : 0, migrating.progress?.counts.found ?? 0)}</button>
       {/if}
-      <div class="starter">
-        <button class="glass-button" disabled={fetchingStarter} onclick={tryStarter}><i class="icon">{icons.music}</i>{text('Wizard_TryStarter')}</button>
-        <p>{text('Wizard_TryStarterHint')}</p>
-        {#if starterNote}<p class="error" role="alert">{starterNote}</p>{/if}
-      </div>
+      <!-- Only for a library that was read and is empty. While it is still being read, nobody knows yet. -->
+      {#if library.state === 'ready' && library.songs === 0}
+        <div class="starter">
+          <button class="glass-button" disabled={fetchingStarter} onclick={tryStarter}><i class="icon">{icons.music}</i>{text('Wizard_TryStarter')}</button>
+          <p>{text('Wizard_TryStarterHint')}</p>
+          {#if starterNote}<p class="error" role="alert">{starterNote}</p>{/if}
+        </div>
+      {/if}
       <div class="get"><DesktopGet /></div>
     </div>
   {:else}

@@ -518,6 +518,7 @@
 "Migration_ServerUnreachable": "无法连接到服务器。请检查地址。",
 "Migration_SignIn": "登录",
 "Migration_SignInFailed": "服务器不接受此用户名或密码。",
+"Migration_SignInFirst": "请在下方登录你的 {0} 账户以开始导入。",
 "Migration_SizeOf": "{0} / {1}",
 "Migration_SkipIBroadcastList": "由 iBroadcast 自动填充的列表",
 "Migration_SkipInTrash": "在 iBroadcast 回收站中",

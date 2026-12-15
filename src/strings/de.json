@@ -518,6 +518,7 @@
 "Migration_ServerUnreachable": "Der Server ist nicht erreichbar. Prüfen Sie die Adresse.",
 "Migration_SignIn": "Anmelden",
 "Migration_SignInFailed": "Der Server hat Benutzername oder Passwort nicht angenommen.",
+"Migration_SignInFirst": "Melde dich unten bei deinem {0}-Konto an, um den Import zu starten.",
 "Migration_SizeOf": "{0} von {1}",
 "Migration_SkipIBroadcastList": "Eine Liste, die iBroadcast selbst füllt",
 "Migration_SkipInTrash": "Im iBroadcast-Papierkorb",

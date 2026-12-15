@@ -581,6 +581,11 @@
   <h4 class="kicker">{text(key)}</h4>
 {/snippet}
 
+<!-- What the single button below it is for. Once the sign-in has started, note says what to do next. -->
+{#snippet signInFirst()}
+  {#if !note && plexChoices.length === 0}<p class="line">{text('Migration_SignInFirst', sourceName(kind))}</p>{/if}
+{/snippet}
+
 {#snippet keepsRow(lib: SourceLibrary)}
   <p class="keeps"><span class="tick"><i class="icon">{icons.check}</i></span><span>{keeps(lib)}</span></p>
 {/snippet}
@@ -673,8 +678,10 @@
           <label class="labelled">{text('Migration_Password')}<input class="field" type="password" bind:value={password} autocomplete="current-password" /></label>
           {#if kind === 'jellyfin'}<div><button class="glass-button" onclick={quickConnect}>{text('Migration_QuickConnect')}</button></div>{/if}
         {:else if kind === 'ibroadcast'}
+          {@render signInFirst()}
           <div><button class="glass-button" onclick={ibroadcastSignIn}>{text(ibroadcastCode ? 'Migration_IBroadcastOpenAgain' : 'Migration_IBroadcastSignIn')}</button></div>
         {:else}
+          {@render signInFirst()}
           <div><button class="glass-button" onclick={plexSignIn}>{text('Migration_PlexSignIn')}</button></div>
           {#if plexChoices.length > 1}
             <label class="labelled">{text('Migration_PlexServer')}
