@@ -5,7 +5,7 @@ import { CloudClient } from '../../src/api/cloud';
 import type { FinishOutcome } from '../../src/api/session';
 import { readLinked, type DriveFolder, type LinkAccess, type LinkedList, type LinkedSourceEntry } from '../../src/api/wire';
 import { cardFor, entryFor, linkFailure, PROVIDERS, replacePrompt, rowsFor, unlinkPrompt, type Sentence } from '../../src/linked/card';
-import { FolderChoice, flatten, foldersView, MAX_FOLDERS, question, saveFolders, shortlist } from '../../src/linked/folders';
+import { FolderChoice, flatten, foldersView, MAX_FOLDERS, MAX_LEFT_OUT, question, saveFolders } from '../../src/linked/folders';
 import { announce, answerReturns, readReturn, type LinkReturn } from '../../src/linked/hand-back';
 import { LinkedStorage, type LinkedServices, type Tab } from '../../src/linked/linking.svelte';
 
@@ -17,6 +17,7 @@ const entry = (over: Partial<LinkedSourceEntry> = {}): LinkedSourceEntry => ({
   accountName: 'Ann',
   canWrite: false,
   folders: [{ id: 'id:1', path: '/Music' }],
+  excluded: [],
   trackCount: 12,
   missingCount: 0,
   scanning: false,
@@ -210,59 +211,127 @@ describe('the card', () => {
   });
 });
 
-describe('the folders that are ticked', () => {
-  const rock: DriveFolder = { id: 'id:2', path: '/Archive/Rock', name: 'Rock' };
-  const jazz: DriveFolder = { id: 'id:3', path: '/Jazz', name: 'Jazz' };
+describe('the folders that are selected', () => {
+  const at = (path: string) => ({ id: `id:${path}`, path });
+  const music = at('/Music');
+  const live = at('/Live sets');
 
-  it('keeps the order they were ticked in, and each folder once', () => {
-    const choice = new FolderChoice([{ id: 'id:1', path: '/Music' }]);
-    choice.set(rock, true);
-    choice.set(jazz, true);
-    choice.set(rock, true);
-    choice.set({ id: 'id:1', path: '/Music', name: 'Music' }, false);
-    expect(choice.ticked).toEqual([
-      { id: 'id:3', path: '/Jazz' },
-      { id: 'id:2', path: '/Archive/Rock' },
-    ]);
-    expect(choice.isTicked('id:3')).toBe(true);
-    expect(choice.isTicked('id:1')).toBe(false);
-    expect(choice.removed([{ id: 'id:1', path: '/Music' }, { id: 'id:3', path: '/Jazz' }])).toEqual([{ id: 'id:1', path: '/Music' }]);
+  it('includes the folders inside a selected folder', () => {
+    const choice = new FolderChoice([], []);
+    expect(choice.select(at('/Music/Blur'))).toBe(true);
+    expect(choice.of(music)).toBe('partial');
+    expect(choice.of(at('/Music/Blur'))).toBe('full');
+    expect(choice.of(at('/Music/Blur/13'))).toBe('full');
+    expect(choice.of(at('/Music/Abba'))).toBe('none');
+    // A name that only starts the same is another folder.
+    expect(choice.of(at('/Music/Blurred'))).toBe('none');
+    expect(choice.around(at('/Music/Blur/13'))).toEqual(at('/Music/Blur'));
+    expect(choice.around(at('/Music/Blur'))).toBeNull();
   });
 
-  it('ticks no folder past the limit of the cloud', () => {
+  it('takes the folders inside a folder out of the list when that folder is selected', () => {
+    const saved = [at('/Music/Blur'), live, at('/Music/Cher')];
+    const choice = new FolderChoice(saved, []);
+    expect(choice.select(music)).toBe(true);
+    expect(choice.ticked).toEqual([live, music]);
+    // Nothing left the library: both are still read as part of /Music.
+    expect(choice.removed(saved)).toEqual([]);
+  });
+
+  it('keeps the outer one of a saved list with a folder and one inside it', () => {
+    const saved = [at('/Music/Blur'), music];
+    const choice = new FolderChoice(saved, []);
+    expect(choice.ticked).toEqual([music]);
+    choice.deselect(music);
+    expect(choice.removed(saved)).toEqual([music]);
+  });
+
+  it('leaves a folder out when it is deselected inside a selected one', () => {
+    const saved = [music, live];
+    const choice = new FolderChoice(saved, []);
+    expect(choice.deselect(at('/Music/Blur/13'))).toBe(true);
+    expect(choice.ticked).toEqual(saved);
+    expect(choice.leftOut).toEqual([at('/Music/Blur/13')]);
+    expect(['/Music', '/Music/Blur', '/Music/Blur/13', '/Music/Blur/13/Disc 1', '/Music/Abba'].map((path) => choice.of(at(path)))).toEqual([
+      'partial',
+      'partial',
+      'none',
+      'none',
+      'full',
+    ]);
+    expect(choice.removed(saved)).toEqual([at('/Music/Blur/13')]);
+
+    // The folder around it takes its place, and selecting a folder around it leaves nothing out.
+    choice.select(at('/Music/Blur'));
+    expect(choice.leftOut).toEqual([]);
+    choice.deselect(at('/Music/Blur'));
+    expect(choice.leftOut).toEqual([at('/Music/Blur')]);
+    choice.select(music);
+    expect(choice.leftOut).toEqual([]);
+    expect(choice.ticked).toEqual(saved);
+    expect(choice.removed(saved)).toEqual([]);
+  });
+
+  it('can select a folder inside a left-out one', () => {
+    const saved = [music];
+    const choice = new FolderChoice(saved, []);
+    choice.deselect(at('/Music/Talk'));
+    expect(choice.select(at('/Music/Talk/Songs'))).toBe(true);
+    expect(choice.ticked).toEqual([music, at('/Music/Talk/Songs')]);
+    expect(choice.leftOut).toEqual([at('/Music/Talk')]);
+    expect(choice.of(at('/Music/Talk'))).toBe('partial');
+    expect(choice.of(at('/Music/Talk/Songs/A'))).toBe('full');
+    expect(choice.removed(saved)).toEqual([at('/Music/Talk')]);
+    expect(choice.within(at('/Music/Talk'))).toEqual([at('/Music/Talk/Songs')]);
+
+    choice.deselect(music);
+    expect([choice.ticked, choice.leftOut]).toEqual([[], []]);
+  });
+
+  it('opens a saved choice as it was', () => {
+    const saved = [music, at('/Music/Talk/Songs')];
+    const choice = new FolderChoice(saved, [at('/Music/Talk'), at('/Music/Talk/Old'), at('/Elsewhere')]);
+    expect(choice.ticked).toEqual(saved);
+    expect(choice.leftOut).toEqual([at('/Music/Talk')]);
+    expect(choice.removed(saved)).toEqual([]);
+  });
+
+  it('keeps a folder selected that cannot be left out', () => {
+    // A server that does not know left-out folders.
+    const old = new FolderChoice([music], null);
+    expect(old.canLeaveOut).toBe(false);
+    expect(old.deselect(at('/Music/0'))).toBe(false);
+    expect(old.of(at('/Music/0'))).toBe('full');
+    expect(old.deselect(music)).toBe(true);
+
+    // The cloud refuses more than 200.
+    expect(MAX_LEFT_OUT).toBe(200);
+    const full = new FolderChoice([music], Array.from({ length: 200 }, (_, i) => at(`/Music/A/${i}`)));
+    expect(full.deselect(at('/Music/B'))).toBe(false);
+    // One folder in place of many makes room.
+    expect(full.deselect(at('/Music/A'))).toBe(true);
+    expect(full.leftOut).toEqual([at('/Music/A')]);
+  });
+
+  it('selects no folder past the limit of the cloud', () => {
     // The cloud refuses more than 50 folders.
     expect(MAX_FOLDERS).toBe(50);
-    const choice = new FolderChoice(Array.from({ length: 50 }, (_, i) => ({ id: `id:${i}`, path: `/F${i}` })));
-    const more: DriveFolder = { id: 'id:new', path: '/New', name: 'New' };
-
-    expect(choice.set(more, true)).toBe(false);
-    expect(choice.isTicked(more.id)).toBe(false);
+    const choice = new FolderChoice(Array.from({ length: 50 }, (_, i) => at(`/F${i}`)), []);
+    expect(choice.select(at('/New'))).toBe(false);
+    expect(choice.isTicked('id:/New')).toBe(false);
     expect(choice.ticked).toHaveLength(50);
 
-    // A folder already ticked can be ticked again, and one can be unticked to make room.
-    expect(choice.set({ id: 'id:0', path: '/F0', name: 'F0' }, true)).toBe(true);
-    expect(choice.set({ id: 'id:1', path: '/F1', name: 'F1' }, false)).toBe(true);
-    expect(choice.set(more, true)).toBe(true);
+    // A selected folder can be selected again, and one can be deselected to make room.
+    expect(choice.select(at('/F0'))).toBe(true);
+    expect(choice.deselect(at('/F1'))).toBe(true);
+    expect(choice.select(at('/New'))).toBe(true);
     expect(choice.ticked).toHaveLength(50);
   });
 
-  it('lists the ticked folders first and each folder once', () => {
-    expect(shortlist([{ id: 'id:2', path: '/Archive/Rock' }], [jazz, rock])).toEqual([rock, jazz]);
-  });
-
-  it('says a failed read once, at the top, and leaves out a section that has nothing to show', () => {
-    const reading = { failedReads: 0, suggestFailed: false, rootFailed: false, suggested: null, shortlisted: 0 };
-    expect(foldersView(reading)).toEqual({ failed: false, suggested: 'looking', tree: true });
-
-    // Neither list could be read: one message, and no empty sections under it.
-    expect(foldersView({ ...reading, failedReads: 2, suggestFailed: true, rootFailed: true })).toEqual({ failed: true, suggested: 'hidden', tree: false });
-
-    // The suggestions failed, but the folders rpm reads now are still listed under their heading.
-    expect(foldersView({ ...reading, failedReads: 1, suggestFailed: true, shortlisted: 1 })).toEqual({ failed: true, suggested: 'list', tree: true });
-
-    // A folder deep in the tree that could not be opened is said at the top too; the tree stays.
-    expect(foldersView({ ...reading, failedReads: 1, suggested: [], shortlisted: 0 })).toEqual({ failed: true, suggested: 'none', tree: true });
-    expect(foldersView({ ...reading, suggested: [jazz], shortlisted: 1 })).toEqual({ failed: false, suggested: 'list', tree: true });
+  it('says a failed read once, at the top, and leaves out a tree that could not be read', () => {
+    expect(foldersView(0, false)).toEqual({ failed: false, tree: true });
+    expect(foldersView(1, true)).toEqual({ failed: true, tree: false });
+    expect(foldersView(2, false)).toEqual({ failed: true, tree: true });
   });
 
   it('asks before removing tracks, and only then', () => {
@@ -318,19 +387,34 @@ describe('saving the folders', () => {
 
   it('asks with the number of tracks a removed folder takes, and saves when the person agrees', async () => {
     const cloud = reads(async (path) => (path === '/Rock' ? 5 : 0));
-    const choice = new FolderChoice([music, rock]);
-    choice.set({ ...rock, name: 'Rock' }, false);
+    const choice = new FolderChoice([music, rock], []);
+    choice.deselect(rock);
     const ask = vi.fn(async () => true);
 
     expect(await saveFolders(entry({ folders: [music, rock] }), choice, cloud, ask)).toBe('saved');
     expect(ask).toHaveBeenCalledWith(say('Linked_RemoveFolderBody', 5, '/Rock'));
-    expect(cloud.setFolders).toHaveBeenCalledWith('dropbox', [music]);
+    expect(cloud.setFolders).toHaveBeenCalledWith('dropbox', [music], []);
+  });
+
+  it('asks only about what leaves the library when part of a folder is left out', async () => {
+    const tracks: Record<string, number> = { '/Music/Talk': 9, '/Music/Talk/Songs': 2 };
+    const cloud = reads(async (path) => tracks[path] ?? 0);
+    const choice = new FolderChoice([music], []);
+    const talk = { id: 'id:t', path: '/Music/Talk' };
+    const songs = { id: 'id:s', path: '/Music/Talk/Songs' };
+    choice.deselect(talk);
+    choice.select(songs);
+    const ask = vi.fn(async () => true);
+
+    expect(await saveFolders(entry(), choice, cloud, ask)).toBe('saved');
+    expect(ask).toHaveBeenCalledWith(say('Linked_RemoveFolderBody', 7, '/Music/Talk'));
+    expect(cloud.setFolders).toHaveBeenCalledWith('dropbox', [music, songs], [talk]);
   });
 
   it('saves nothing when the person does not agree', async () => {
     const cloud = reads(async () => 5);
-    const choice = new FolderChoice([music, rock]);
-    choice.set({ ...rock, name: 'Rock' }, false);
+    const choice = new FolderChoice([music, rock], []);
+    choice.deselect(rock);
 
     expect(await saveFolders(entry({ folders: [music, rock] }), choice, cloud, async () => false)).toBe('kept');
     expect(cloud.setFolders).not.toHaveBeenCalled();
@@ -340,8 +424,8 @@ describe('saving the folders', () => {
     const cloud = reads(async () => {
       throw new Error('offline');
     });
-    const choice = new FolderChoice([music, rock]);
-    choice.set({ ...rock, name: 'Rock' }, false);
+    const choice = new FolderChoice([music, rock], []);
+    choice.deselect(rock);
     const ask = vi.fn(async () => true);
 
     expect(await saveFolders(entry({ folders: [music, rock] }), choice, cloud, ask)).toBe('failed');
@@ -371,12 +455,10 @@ describe('the linked storage routes', () => {
     const { cloud, calls } = recording({ folders: [{ id: 'a', path: '/A', name: 'A' }], files: [], cover: null });
     expect((await cloud.folderContents('onedrive', 'id:1/2&3')).folders).toEqual([{ id: 'a', path: '/A', name: 'A' }]);
     await cloud.folderContents('onedrive', null);
-    await cloud.suggestFolders('dropbox');
 
     expect(calls.map((call) => call.path)).toEqual([
       'cloud/linked/onedrive/folders/contents?parent=id%3A1%2F2%263',
       'cloud/linked/onedrive/folders/contents',
-      'cloud/linked/dropbox/suggest',
     ]);
   });
 
@@ -389,11 +471,11 @@ describe('the linked storage routes', () => {
 
   it('saves the folders whole, and unlinks', async () => {
     const { cloud, calls } = recording();
-    await cloud.setFolders('dropbox', [{ id: 'id:1', path: '/Music' }]);
+    await cloud.setFolders('dropbox', [{ id: 'id:1', path: '/Music' }], [{ id: 'id:2', path: '/Music/Talk' }]);
     await cloud.unlink('onedrive');
 
     expect(calls).toEqual([
-      { path: 'cloud/linked/dropbox/folders', options: { method: 'PUT', body: { folders: [{ id: 'id:1', path: '/Music' }] } } },
+      { path: 'cloud/linked/dropbox/folders', options: { method: 'PUT', body: { folders: [{ id: 'id:1', path: '/Music' }], excluded: [{ id: 'id:2', path: '/Music/Talk' }] } } },
       { path: 'cloud/linked/onedrive', options: { method: 'DELETE' } },
     ]);
   });
@@ -422,15 +504,18 @@ describe('the linked storage routes', () => {
 
   it('reads an entry, and an unknown field as empty', () => {
     expect(readLinked({ sources: [{ provider: 'dropbox', state: 'linked', folders: [{ id: 'id:1', path: '/Music' }], trackCount: 3 }] }).sources).toEqual([
-      entry({ accountName: null, trackCount: 3 }),
+      // No excluded list: the server does not know excluded folders.
+      entry({ accountName: null, trackCount: 3, excluded: null }),
     ]);
+    const excluded = [{ id: 'id:2', path: '/Music/Talk' }];
+    expect(readLinked({ sources: [{ provider: 'dropbox', excluded }] }).sources[0]?.excluded).toEqual(excluded);
   });
 });
 
 describe('linking from the card', () => {
   const back = (state: string, provider = 'dropbox'): LinkReturn => ({ provider, state, code: `code-${state}` });
 
-  function make(options: { lists?: (LinkedSourceEntry[] | Error)[]; access?: LinkAccess; finishes?: FinishOutcome[]; tab?: boolean; start?: string | null } = {}) {
+  function make(options: { lists?: (LinkedSourceEntry[] | Error)[]; access?: LinkAccess; finishes?: FinishOutcome[]; tab?: boolean; start?: string | null; shownBefore?: LinkAccess } = {}) {
     const lists = [...(options.lists ?? [[]])];
     const finishes = [...(options.finishes ?? [{ kind: 'linked' }])];
     const tab = { location: { href: '' }, close: vi.fn<() => void>() };
@@ -447,6 +532,8 @@ describe('linking from the card', () => {
       finish: vi.fn(async (): Promise<FinishOutcome> => (finishes.length > 1 ? finishes.shift()! : finishes[0]!)),
       openTab: vi.fn((): Tab | null => (options.tab === false ? null : tab)),
       go: vi.fn(),
+      shownBefore: (): LinkAccess | null => options.shownBefore ?? null,
+      keepShown: vi.fn<(access: LinkAccess | null) => void>(),
     } satisfies LinkedServices;
     const [here, elsewhere] = pair();
     const card = new LinkedStorage(services, here);
@@ -482,6 +569,23 @@ describe('linking from the card', () => {
     signedOut.services.signedIn = () => false;
     await signedOut.card.load();
     expect(signedOut.card.visible).toBe(false);
+  });
+
+  it('a card that was shown before says that it loads, and fails in its place', async () => {
+    const { card, services } = make({ lists: [new Error('offline'), [entry()]], shownBefore: 'allowed' });
+    expect([card.loading, card.visible]).toEqual([true, false]);
+    await card.load();
+    expect([card.loading, card.visible]).toEqual([false, true]);
+    expect(card.view).toEqual({ kind: 'failed' });
+    expect(services.keepShown).not.toHaveBeenCalled();
+    await card.load();
+    expect(services.keepShown).toHaveBeenCalledWith('allowed');
+
+    expect(make().card.loading).toBe(false);
+    const hidden = make({ lists: [[]], access: 'refused', shownBefore: 'allowed' });
+    await hidden.card.load();
+    expect(hidden.card.visible).toBe(false);
+    expect(hidden.services.keepShown).toHaveBeenCalledWith(null);
   });
 
   it('a card that was not shown stays hidden when the server cannot answer', async () => {

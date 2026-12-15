@@ -10,29 +10,54 @@ import { sentence, type Sentence } from './card';
 // its numbers are the least there are.
 export type Tally = 'counting' | 'failed' | { tracks: number; bytes: number; complete: boolean };
 
-// What the foot of the window says. all: nothing is ticked, so rpm reads every folder.
+// What the foot of the window says. nothing: no folder is ticked, so rpm reads nothing.
 export type Total =
-  | { kind: 'all' }
+  | { kind: 'nothing' }
   | { kind: 'counting'; folders: number }
   | { kind: 'failed' }
   | { kind: 'sum'; tracks: number; atLeast: boolean; folders: number; bytes: number };
 
-// Whether path is inside the folder at outer.
-const isInside = (path: string, outer: string): boolean => path.toLowerCase().startsWith(outer.toLowerCase().replace(/\/+$/, '') + '/');
+// Whether path is inside the folder at outer. Providers compare paths without regard to case.
+export const isInside = (path: string, outer: string): boolean => path.toLowerCase().startsWith(outer.toLowerCase().replace(/\/+$/, '') + '/');
 
-// The total of the ticked folders. A folder inside another ticked folder is counted by that folder, so it
-// adds to the number of folders only. One count that failed makes the total unknown: a smaller number
-// would look exact and be wrong.
-export function footerTotal(ticked: readonly LinkedFolder[], tallies: ReadonlyMap<string, Tally>): Total {
-  if (ticked.length === 0) return { kind: 'all' };
-  const outer = ticked.filter((folder) => !ticked.some((other) => other !== folder && isInside(folder.path, other.path)));
-  const counts = outer.map((folder) => tallies.get(folder.id));
+// The count of a ticked folder without the folders left out of it, or undefined while one of these counts was
+// not started. A left-out folder that a closer ticked folder holds is taken off there. One count that failed
+// makes the whole unknown: a wrong number would look exact.
+export function tallyOf(
+  folder: LinkedFolder,
+  ticked: readonly LinkedFolder[],
+  leftOut: readonly LinkedFolder[],
+  tallies: ReadonlyMap<string, Tally>,
+): Tally | undefined {
+  const own = tallies.get(folder.id);
+  const without = leftOut
+    .filter((out) => isInside(out.path, folder.path) && !ticked.some((other) => isInside(other.path, folder.path) && isInside(out.path, other.path)))
+    .map((out) => tallies.get(out.id));
+  if (own === 'failed' || without.includes('failed')) return 'failed';
+  if (own === undefined || without.includes(undefined)) return undefined;
+  if (own === 'counting') return own;
+  let { tracks, bytes, complete } = own;
+  for (const less of without) {
+    if (typeof less !== 'object') return 'counting';
+    tracks -= less.tracks;
+    bytes -= less.bytes;
+    complete &&= less.complete;
+  }
+  // A count that stopped early can be smaller than the count of a folder inside it.
+  return { tracks: Math.max(0, tracks), bytes: Math.max(0, bytes), complete };
+}
+
+// The total of the ticked folders, without the folders left out of them. One count that failed makes the total
+// unknown: a smaller number would look exact and be wrong.
+export function footerTotal(ticked: readonly LinkedFolder[], leftOut: readonly LinkedFolder[], tallies: ReadonlyMap<string, Tally>): Total {
+  if (ticked.length === 0) return { kind: 'nothing' };
+  const counts = ticked.map((folder) => tallyOf(folder, ticked, leftOut, tallies));
   if (counts.includes('failed')) return { kind: 'failed' };
   let tracks = 0;
   let bytes = 0;
   let atLeast = false;
   for (const count of counts) {
-    if (count === undefined || count === 'counting' || count === 'failed') return { kind: 'counting', folders: ticked.length };
+    if (typeof count !== 'object') return { kind: 'counting', folders: ticked.length };
     tracks += count.tracks;
     bytes += count.bytes;
     atLeast ||= !count.complete;
@@ -48,8 +73,8 @@ const foldersText = (folders: number): Sentence => (folders === 1 ? sentence('Li
 // The total in words, one piece per fact, to be joined with a middle dot.
 export function totalText(total: Total): Sentence[] {
   switch (total.kind) {
-    case 'all':
-      return [sentence('Linked_ReadsAll')];
+    case 'nothing':
+      return [sentence('Linked_ReadsNone')];
     case 'counting':
       return [sentence('Linked_Counting'), foldersText(total.folders)];
     case 'failed':
@@ -81,16 +106,13 @@ export function nameOf(path: string): string {
   return trimmed.slice(trimmed.lastIndexOf('/') + 1) || path;
 }
 
-// The folder the right pane shows: the one the person chose, else the first folder saved for the account,
-// else the first suggested one. null is the root of the drive. It is worked out each time from what is
-// known, so it does not matter which read arrives first. It takes the saved folders from the account, which
-// do not change while the window is open, and not the ticks: ticking a folder in the pane must not move the
-// pane into it.
-export function chosenFolder(picked: DriveFolder | null, account: LinkedSourceEntry, suggested: readonly DriveFolder[] | null): DriveFolder | null {
+// The folder the right pane shows: the one the person chose, else the first folder saved for the account. null
+// is the root of the drive. It takes the saved folders from the account, which do not change while the window
+// is open, and not the ticks: ticking a folder in the pane must not move the pane into it.
+export function chosenFolder(picked: DriveFolder | null, account: LinkedSourceEntry): DriveFolder | null {
   if (picked) return picked;
   const first = account.folders[0];
-  if (first) return { id: first.id, path: first.path, name: nameOf(first.path) };
-  return suggested?.[0] ?? null;
+  return first ? { id: first.id, path: first.path, name: nameOf(first.path) } : null;
 }
 
 // The line under the chosen folder's name: the folder it is in, how many folders and tracks it holds, their

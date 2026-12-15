@@ -2,30 +2,33 @@
   // Chooses the folders rpm reads in a linked Dropbox or OneDrive, as the desktop's picker does. The window
   // carries the provider's logo and colour.
   //
-  // The left pane holds the folders rpm reads now, then the folders the cloud suggests because they hold
-  // music (these can take 10 seconds on OneDrive), then the whole drive as a tree that reads one level each
-  // time a folder is opened. The right pane shows what is directly in the chosen folder. The foot adds up
-  // the tracks under the ticked folders.
+  // The left pane holds the whole drive as a tree that reads one level each time a folder is opened. Below the
+  // tree are the selected folders, so a folder deep in the drive can be deselected without opening the tree.
+  // They are below it so that selecting a folder never moves the tree. The right pane shows what is directly
+  // in the chosen folder. The foot adds up the tracks under the selected folders.
   //
-  // A folder can be on screen three times: in the top list, in the tree and in the right pane. Every box
-  // reads the same tick from the choice, by folder id.
+  // A folder can be on screen three times: in the tree, in the selected folders and in the right pane. Every
+  // box reads the same state from the choice (see FolderChoice). A folder inside a selected one is selected
+  // with it and can be left out of it, and its box cannot be changed while the selected one is counted.
+  //
+  // Every wait says what it waits for: the drive or the folder by name, the count on the row of the folder that
+  // is counted, and the save at the foot. A row shows one record at a time.
   //
   // One read of a folder gives both its folders, for the tree, and its files and cover, for the right pane.
   // The reads are kept by folder id, so an answer that arrives after another folder was chosen is kept
   // for that folder and shows nothing wrong. The right pane's folder is worked out each time from what is
   // known (chosenFolder), not set when a read arrives.
   //
-  // Save sends the whole list. When the change removes tracks from the library, it asks first, with the
-  // number from the cloud.
+  // Save sends the whole choice, and does not wait for the reads and counts on screen. When the change removes
+  // tracks from the library, it asks first, with the number from the cloud.
   //
-  // A read of the suggestions, of the root or of a folder opened in the tree that fails is said once, at the
-  // top of the window, with Try again, which runs every failed read again. What failed is worked out from
-  // the reads, so a read that works on a later try is no longer said. The right pane says its own failure.
-  // A count that fails is said at the foot, with its own Try again.
+  // A read of the root or of a folder opened in the tree that fails is said once, at the top of the window,
+  // with Try again, which runs every failed read again. What failed is worked out from the reads, so a read
+  // that works on a later try is no longer said. The right pane says its own failure. A count that fails is
+  // said at the foot, with its own Try again.
   //
-  // What arrives on its own schedule: the suggestions, each folder's read, each count and the save. Each
-  // changes only its own part of the window. An answer that arrives after the window closed is dropped
-  // (gone).
+  // What arrives on its own schedule: each folder's read, each count and the save. Each changes only its own
+  // part of the window. An answer that arrives after the window closed is dropped (gone).
   import { onDestroy, untrack } from 'svelte';
   import { fly } from 'svelte/transition';
 
@@ -35,11 +38,13 @@
   import { providerName } from '../../library/linked';
   import { brandOf } from '../../linked/brand';
   import { say, type Sentence } from '../../linked/card';
-  import { flatten, FolderChoice, foldersView, MAX_FOLDERS, saveFolders, shortlist } from '../../linked/folders';
-  import { chosenFolder, footerTotal, limiter, rowCount, totalText, type Tally } from '../../linked/picker';
+  import { flatten, FolderChoice, foldersView, MAX_FOLDERS, MAX_LEFT_OUT, saveFolders, type Selection } from '../../linked/folders';
+  import { chosenFolder, footerTotal, isInside, limiter, nameOf, rowCount, tallyOf, totalText, type Tally } from '../../linked/picker';
   import { text } from '../../strings/loc';
   import Window from '../import/Window.svelte';
+  import RecordSpinner from '../library/RecordSpinner.svelte';
   import FolderContents from './FolderContents.svelte';
+  import FolderTick from './FolderTick.svelte';
 
   let { entry, onClose }: { entry: LinkedSourceEntry; onClose: (saved: boolean) => void } = $props();
 
@@ -48,32 +53,30 @@
   const name = providerName(account.provider);
   const brand = brandOf(account.provider);
   const colours = `--p1: ${brand.p1}; --p2: ${brand.p2}; --glow: ${brand.glow}`;
-  const choice = new FolderChoice(account.folders);
+  const choice = new FolderChoice(account.folders, account.excluded);
   // The choice is not reactive. Whatever reads it reads this as well, so it reads the choice again after
   // each change.
   let changes = $state(0);
-  function ticked(id: string): boolean {
+  function selection(folder: DriveFolder): Selection {
     void changes;
-    return choice.isTicked(id);
+    return choice.of(folder);
   }
 
   const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  let suggested = $state.raw<DriveFolder[] | null>(null);
-  let suggestFailed = $state(false);
   // Each folder read so far, by its id, or the state of its read. The root is under null.
   let contents = $state.raw(new Map<string | null, DriveContents | 'reading' | 'failed'>());
   // The folders of each folder read so far, by its id, for the tree. The root is under null.
   let levels = $state.raw(new Map<string | null, DriveFolder[]>());
   let open = $state.raw(new Set<string>());
-  // The count of each folder that was ticked, by its id. A count is kept when the folder is unticked, so
-  // ticking it again does not count again.
+  // The count of each folder that was selected or left out, by its id, with everything in it. A count is kept
+  // when the folder is deselected, so selecting it again does not count again.
   let tallies = $state.raw(new Map<string, Tally>());
   // The folder the person chose for the right pane, or null until they choose one.
   let picked = $state.raw<DriveFolder | null>(null);
   // Folders whose read failed when they were opened in the tree. Try again opens them again.
   let openFailed = $state.raw(new Set<string>());
-  // What the foot says in place of the total: the folder limit, or a save that failed.
+  // What the foot says in place of the total: a limit, or a save that failed.
   let notice = $state<string | null>(null);
   let saving = $state(false);
   // The question Save asks before it removes tracks, and the answer it waits for.
@@ -85,15 +88,17 @@
     question?.answer(false);
   });
 
-  const listed = $derived(shortlist(account.folders, suggested ?? []));
   const rows = $derived(flatten(levels, open));
-  const rootFailed = $derived(contents.get(null) === 'failed');
-  const failedReads = $derived((suggestFailed ? 1 : 0) + (rootFailed ? 1 : 0) + openFailed.size);
-  const view = $derived(foldersView({ failedReads, suggestFailed, rootFailed, suggested, shortlisted: listed.length }));
-  const chosen = $derived(chosenFolder(picked, account, suggested));
+  const rootRead = $derived(contents.get(null));
+  const view = $derived(foldersView((rootRead === 'failed' ? 1 : 0) + openFailed.size, rootRead === 'failed'));
+  const chosen = $derived(chosenFolder(picked, account));
+  const selected = $derived.by(() => {
+    void changes;
+    return choice.ticked.map((folder): DriveFolder => ({ id: folder.id, path: folder.path, name: nameOf(folder.path) }));
+  });
   const total = $derived.by(() => {
     void changes;
-    return footerTotal(choice.ticked, tallies);
+    return footerTotal(choice.ticked, choice.leftOut, tallies);
   });
 
   function adding<T>(set: ReadonlySet<T>, item: T): Set<T> {
@@ -104,17 +109,6 @@
     const next = new Set(set);
     next.delete(item);
     return next;
-  }
-
-  async function readSuggested() {
-    suggestFailed = false;
-    suggested = null;
-    try {
-      const read = await cloud.suggestFolders(account.provider);
-      if (!gone) suggested = read;
-    } catch {
-      if (!gone) suggestFailed = true;
-    }
   }
 
   // Reads what is in folder id, or in the root for null, unless it is read or being read: two Try again
@@ -153,11 +147,11 @@
   }
 
   // Opens each folder of level that the picked folder is in. Called for every level that is read, so a
-  // folder picked from the top list is revealed as the levels above it arrive.
+  // folder picked from the selected folders is revealed as the levels above it arrive.
   function reveal(level: readonly DriveFolder[]) {
-    if (!picked) return;
-    const inside = picked.path.toLowerCase();
-    const outer = level.filter((folder) => inside.startsWith(folder.path.toLowerCase().replace(/\/+$/, '') + '/'));
+    const inside = picked?.path;
+    if (!inside) return;
+    const outer = level.filter((folder) => isInside(inside, folder.path));
     if (outer.length > 0) open = new Set([...open, ...outer.map((folder) => folder.id)]);
   }
 
@@ -191,10 +185,10 @@
     if (!gone) tallies = new Map(tallies).set(folder.id, tally);
   }
 
-  // Every ticked folder is counted once.
+  // Every selected folder is counted once, and every folder left out of one, which is taken off it.
   $effect(() => {
     void changes;
-    for (const folder of choice.ticked) if (!tallies.has(folder.id)) void count(folder);
+    for (const folder of [...choice.ticked, ...choice.leftOut]) if (!tallies.has(folder.id)) void count(folder);
   });
 
   function countAgain() {
@@ -203,19 +197,29 @@
     tallies = next;
   }
 
-  // The reads run side by side, so a slow read of the suggestions does not hold back the tree.
   function retry() {
-    if (suggestFailed) void readSuggested();
-    if (rootFailed) void read(null);
+    if (rootRead === 'failed') void read(null);
     for (const id of openFailed) openFolder(id);
   }
 
-  // box: the box that was clicked. A folder past MAX_FOLDERS is not ticked, and the box is unticked again
-  // here, because the value it reads from the choice did not change and so is not drawn again.
-  function tick(folder: DriveFolder, box: HTMLInputElement) {
+  // The box still shows that the folder is selected with the one around it.
+  function locked(folder: DriveFolder): boolean {
+    void changes;
+    const around = choice.around(folder);
+    return around !== null && tallies.get(around.id) === 'counting';
+  }
+
+  // The box of a row was clicked. A selected folder is deselected, and any other folder is selected, also a
+  // partly selected one. listed: the row is one of the selected folders, which is always deselected, because it
+  // is there to take the folder out of the list. A change the choice refuses is said at the foot.
+  function change(folder: DriveFolder, listed = false) {
+    // The choice is on its way to the cloud, so a change now would be shown and not saved.
+    if (saving) return;
     notice = null;
-    if (!choice.set(folder, box.checked)) {
-      box.checked = false;
+    if (listed || choice.of(folder) === 'full') {
+      if (!choice.deselect(folder))
+        notice = choice.canLeaveOut ? text('Linked_LeaveOutLimit', MAX_LEFT_OUT) : text('Linked_CannotLeaveOut', nameOf(choice.around(folder)?.path ?? ''));
+    } else if (!choice.select(folder)) {
       notice = text('Linked_FolderLimit', MAX_FOLDERS);
     }
     changes++;
@@ -241,17 +245,25 @@
     const read = contents.get(id);
     return typeof read === 'object' ? read.cover : null;
   };
-  const countOf = (id: string): Sentence | null => (ticked(id) ? rowCount(tallies.get(id)) : null);
+  // The count on the row of a selected folder: its words, 'counting', or null for a folder that has none.
+  function countOf(folder: DriveFolder): Sentence | 'counting' | null {
+    void changes;
+    if (!choice.isTicked(folder.id)) return null;
+    const tally = tallyOf(folder, choice.ticked, choice.leftOut, tallies);
+    return tally === 'counting' ? tally : rowCount(tally);
+  }
+
   // "Vinyl rips / 2024" for "/Vinyl rips/2024".
   const pathLabel = (path: string) => path.replace(/^\/+/, '').split('/').join(' / ');
 
-  void readSuggested();
   void read(null);
 </script>
 
+<!-- depth: how deep the folder is in the tree, or null for a row of the selected folders. -->
 {#snippet row(folder: DriveFolder, label: string, depth: number | null)}
-  {@const counted = countOf(folder.id)}
+  {@const counted = countOf(folder)}
   {@const cover = coverOf(folder.id)}
+  {@const reading = depth !== null && contents.get(folder.id) === 'reading'}
   <div class="row" class:chosen={chosen?.id === folder.id} style:padding-left="{6 + (depth ?? 0) * 18}px" in:fly={{ x: -8, duration: calm ? 0 : 200 }}>
     {#if depth !== null}
       {@const empty = levels.get(folder.id)?.length === 0}
@@ -259,21 +271,22 @@
       <button
         class="opener"
         class:empty
-        disabled={empty || contents.get(folder.id) === 'reading'}
+        disabled={empty || reading}
         aria-expanded={isOpen}
+        aria-busy={reading}
         aria-label={text(isOpen ? 'Playlists_Collapse' : 'Playlists_Expand')}
         title={text(isOpen ? 'Playlists_Collapse' : 'Playlists_Expand')}
-        onclick={() => toggle(folder)}><i class="icon chevron" class:open={isOpen}>{icons.forward}</i></button
+        onclick={() => toggle(folder)}
+        >{#if reading}<RecordSpinner size={14} />{:else}<i class="icon chevron" class:open={isOpen}>{icons.forward}</i>{/if}</button
       >
     {/if}
-    <label class="tick">
-      <input type="checkbox" checked={ticked(folder.id)} onchange={(event) => tick(folder, event.currentTarget)} aria-label={label} />
-      <span class="box"></span>
-    </label>
+    <FolderTick state={selection(folder)} locked={locked(folder)} {label} onTick={() => change(folder, depth === null)} />
     <button class="name" onclick={() => pick(folder)}>
-      {#if cover}<img class="thumb" src={cover} alt="" />{/if}<span>{label}</span>
+      {#if cover}<img class="thumb" src={cover} alt="" />{/if}<span class="label">{label}</span>
+      {#if counted === 'counting'}
+        {#if !reading}<RecordSpinner size={14} />{/if}
+      {:else if counted}<span class="count">{say(counted)}</span>{/if}
     </button>
-    {#if counted}<span class="count">{say(counted)}</span>{/if}
   </div>
 {/snippet}
 
@@ -294,10 +307,7 @@
   onClose={() => onClose(false)}
 >
   {#snippet trailing()}
-    <div class="who">
-      {#if account.accountName}<b>{account.accountName}</b>{/if}
-      <span>{text('Linked_FoldersIntro')}</span>
-    </div>
+    {#if account.accountName}<b class="who">{account.accountName}</b>{/if}
   {/snippet}
 
   <div class="picker" style={colours}>
@@ -310,25 +320,29 @@
     {/if}
 
     <div class="panes">
-      <section class="pane">
-        {#if view.suggested !== 'hidden'}
-          <h5>{text('Linked_Suggested')}</h5>
-          {#each listed as folder (folder.id)}
-            {@render row(folder, pathLabel(folder.path), null)}
-          {/each}
-          {#if view.suggested === 'looking'}
-            <p class="dim looking">{text('Linked_Looking')}</p>
-          {:else if view.suggested === 'none'}
-            <p class="dim">{text('Linked_NoSuggestions')}</p>
+      <section class="pane left">
+        <div class="tree">
+          {#if view.tree}
+            <h5>
+              {text('Linked_AllFolders')}
+              {#if rootRead === undefined || rootRead === 'reading'}
+                <span class="busy" role="status"><RecordSpinner size={14} />{text('Linked_ReadingFolder', name)}</span>
+              {/if}
+            </h5>
+            {#each rows as tree (tree.folder.id)}
+              {@render row(tree.folder, tree.folder.name, tree.depth)}
+            {/each}
           {/if}
-        {/if}
+        </div>
 
-        {#if view.tree}
-          <h5 class="all">{text('Linked_AllFolders')}</h5>
-          {#each rows as tree (tree.folder.id)}
-            {@render row(tree.folder, tree.folder.name, tree.depth)}
+        <div class="selected">
+          <h5>{text('Linked_Selected')}</h5>
+          {#each selected as folder (folder.id)}
+            {@render row(folder, pathLabel(folder.path), null)}
+          {:else}
+            <p class="dim">{text('Linked_SelectAbove')}</p>
           {/each}
-        {/if}
+        </div>
       </section>
 
       <section class="pane">
@@ -337,8 +351,9 @@
             folder={chosen}
             rootName={name}
             state={contents.get(chosen?.id ?? null)}
-            {ticked}
-            onTick={tick}
+            {selection}
+            {locked}
+            onTick={change}
             onPick={pick}
             onRetry={() => void read(chosen?.id ?? null)}
           />
@@ -353,6 +368,8 @@
         <p class="said">{say(question.said)}</p>
       {:else if notice}
         <p class="error" role="alert">{notice}</p>
+      {:else if saving}
+        <p class="total" role="status"><span>{text('Linked_Saving')}</span><span class="bar"><i></i></span></p>
       {:else}
         <p class="total" class:failed={total.kind === 'failed'}>
           <span>{totalText(total).map(say).join(' · ')}</span>
@@ -383,16 +400,8 @@
   }
 
   .who {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    color: rgb(255 255 255 / 0.72);
-    font-size: 12px;
-    line-height: 1.35;
-  }
-
-  .who b {
     overflow: hidden;
+    align-self: center;
     color: rgb(255 255 255 / 0.94);
     font-size: 13px;
     text-overflow: ellipsis;
@@ -423,6 +432,29 @@
     background: rgb(0 0 0 / 0.22);
   }
 
+  /* The tree scrolls by itself, so the selected folders stay in view below it. */
+  .left {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .tree {
+    flex: 1;
+    min-height: 0;
+    padding: 8px;
+    overflow-y: auto;
+  }
+
+  .selected {
+    flex: none;
+    max-height: 38%;
+    padding: 4px 8px 8px;
+    overflow-y: auto;
+    border-top: 1px solid rgb(255 255 255 / 0.12);
+  }
+
   h5 {
     margin: 6px;
     color: rgb(255 255 255 / 0.45);
@@ -432,8 +464,16 @@
     text-transform: uppercase;
   }
 
-  h5.all {
-    margin-top: 14px;
+  h5 .busy {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    margin-left: 10px;
+    color: rgb(255 255 255 / 0.72);
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+    vertical-align: middle;
   }
 
   p {
@@ -445,19 +485,6 @@
     margin: 4px 8px;
     color: rgb(255 255 255 / 0.55);
     font-size: 12px;
-  }
-
-  .looking {
-    animation: breathe 1.6s ease-in-out infinite alternate;
-  }
-
-  @keyframes breathe {
-    from {
-      opacity: 0.45;
-    }
-    to {
-      opacity: 1;
-    }
   }
 
   .error {
@@ -514,7 +541,8 @@
     cursor: pointer;
   }
 
-  .name span {
+  .name .label {
+    flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -569,56 +597,6 @@
 
   .chevron.open {
     transform: rotate(90deg);
-  }
-
-  /* The tick: the box drawn in the provider's colour, over a check box that keeps the keyboard and the
-     screen reader. Also in FolderContents.svelte; change both. */
-  .tick {
-    position: relative;
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 18px;
-    height: 18px;
-    cursor: pointer;
-  }
-
-  .tick input {
-    position: absolute;
-    inset: 0;
-    margin: 0;
-    opacity: 0;
-    cursor: pointer;
-  }
-
-  .box {
-    width: 16px;
-    height: 16px;
-    box-sizing: border-box;
-    border: 1.5px solid rgb(255 255 255 / 0.4);
-    border-radius: 5px;
-    transition:
-      background 0.15s,
-      border-color 0.15s,
-      box-shadow 0.2s;
-  }
-
-  .tick input:checked + .box {
-    border-color: var(--p1);
-    background: var(--p1) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.6 2.6L12 5.6' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
-    box-shadow: 0 0 0 3px var(--glow);
-    animation: pop 0.25s var(--move);
-  }
-
-  .tick input:focus-visible + .box {
-    outline: 2px solid var(--p2);
-    outline-offset: 2px;
-  }
-
-  @keyframes pop {
-    50% {
-      transform: scale(1.18);
-    }
   }
 
   .foot {
@@ -677,9 +655,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .looking,
     .thumb,
-    .tick input:checked + .box,
     .bar i {
       animation: none;
     }

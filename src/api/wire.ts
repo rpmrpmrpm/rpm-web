@@ -170,13 +170,16 @@ export interface DriveFolder {
 
 // One linked storage account (Dropbox or OneDrive) and what rpm holds from it, as GET cloud/linked
 // answers. state is linked, needs-signin, removing, or unavailable (rpm's accounts service could not be
-// asked). lastScanResult is a reason code such as folder-gone, or null before the first scan.
+// asked). lastScanResult is a reason code such as folder-gone, or null before the first scan. excluded holds
+// the folders inside folders that rpm leaves out: the folder closest to a file decides, so a folder chosen
+// inside an excluded one is read. It is null when the server does not know excluded folders.
 export interface LinkedSourceEntry {
   provider: string;
   state: string;
   accountName: string | null;
   canWrite: boolean;
   folders: LinkedFolder[];
+  excluded: LinkedFolder[] | null;
   trackCount: number;
   missingCount: number;
   scanning: boolean;
@@ -219,6 +222,7 @@ export function readLinked(raw: unknown): LinkedList {
       accountName: text(source.accountName),
       canWrite: source.canWrite === true,
       folders: Array.isArray(source.folders) ? source.folders.map(readLinkedFolder) : [],
+      excluded: Array.isArray(source.excluded) ? source.excluded.map(readLinkedFolder) : null,
       trackCount: number(source.trackCount),
       missingCount: number(source.missingCount),
       scanning: source.scanning === true,
@@ -227,13 +231,6 @@ export function readLinked(raw: unknown): LinkedList {
     };
   });
   return { sources, access: readAccess(answer.access) };
-}
-
-// The folders of a folder list answer. An answer without the list is an error, never "no folders".
-export function readDriveFolders(raw: unknown): DriveFolder[] {
-  const answer = record(raw, 'The folder list');
-  if (!Array.isArray(answer.folders)) throw new ApiError(200, 'The folder list has no folders.');
-  return answer.folders.map(readDriveFolder);
 }
 
 // An audio file in a folder of linked storage, for the folder picker. number and title come from the file

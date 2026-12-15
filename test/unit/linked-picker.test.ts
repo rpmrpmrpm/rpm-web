@@ -3,41 +3,55 @@ import { describe, expect, it } from 'vitest';
 import { readDriveContents, readFolderTally, type DriveContents, type LinkedFolder, type LinkedSourceEntry } from '../../src/api/wire';
 import { sentence } from '../../src/linked/card';
 import { brandOf } from '../../src/linked/brand';
-import { bytesText, chosenFolder, footerTotal, limiter, rowCount, summaryLine, totalText, type Tally } from '../../src/linked/picker';
+import { bytesText, chosenFolder, footerTotal, limiter, rowCount, summaryLine, tallyOf, totalText, type Tally } from '../../src/linked/picker';
 
 const folder = (id: string, path: string): LinkedFolder => ({ id, path });
 
 describe('the total at the foot of the folder picker', () => {
   const music = folder('m', '/Music');
-  const outkast = folder('o', '/Music/OutKast');
   const tracks = folder('t', '/Documents/User Tracks');
   const counted = (tracks: number, bytes: number, complete = true): Tally => ({ tracks, bytes, complete });
 
-  it('says rpm reads every folder when none is ticked', () => {
-    expect(footerTotal([], new Map())).toEqual({ kind: 'all' });
-    expect(totalText({ kind: 'all' })).toEqual([sentence('Linked_ReadsAll')]);
+  it('says rpm reads nothing when no folder is ticked', () => {
+    expect(footerTotal([], [], new Map())).toEqual({ kind: 'nothing' });
+    expect(totalText({ kind: 'nothing' })).toEqual([sentence('Linked_ReadsNone')]);
   });
 
-  it('adds up the ticked folders, and a folder inside a ticked folder only adds to the folder count', () => {
-    const tallies = new Map([
-      ['m', counted(62, 1_500_000_000)],
-      ['o', counted(13, 500_000_000)],
-      ['t', counted(11, 400_000_000)],
+  // /Music without /Music/Talk, and /Music/Talk/Songs ticked again inside it.
+  it('takes a left-out folder off the folder around it', () => {
+    const talk = folder('k', '/Music/Talk');
+    const songs = folder('s', '/Music/Talk/Songs');
+    const ticked = [music, songs, tracks];
+    const tallies = new Map<string, Tally>([
+      ['m', counted(62, 1500)],
+      ['k', counted(20, 500)],
+      ['s', counted(5, 100)],
+      ['t', counted(11, 400)],
     ]);
-    expect(footerTotal([music, outkast, tracks], tallies)).toEqual({ kind: 'sum', tracks: 73, atLeast: false, folders: 3, bytes: 1_900_000_000 });
+    expect(tallyOf(music, ticked, [talk], tallies)).toEqual(counted(42, 1000));
+    expect(tallyOf(songs, ticked, [talk], tallies)).toEqual(counted(5, 100));
+    expect(footerTotal(ticked, [talk], tallies)).toEqual({ kind: 'sum', tracks: 58, atLeast: false, folders: 3, bytes: 1500 });
+
+    expect(tallyOf(music, ticked, [talk], new Map(tallies).set('m', counted(10, 300, false)))).toEqual(counted(0, 0, false));
+    const counting = new Map(tallies).set('k', 'counting');
+    expect(tallyOf(music, ticked, [talk], counting)).toBe('counting');
+    expect(footerTotal(ticked, [talk], counting)).toEqual({ kind: 'counting', folders: 3 });
+    expect(footerTotal(ticked, [talk], new Map(tallies).set('k', 'failed'))).toEqual({ kind: 'failed' });
+    tallies.delete('k');
+    expect(tallyOf(music, ticked, [talk], tallies)).toBeUndefined();
   });
 
-  it('counts while a ticked folder is being counted, even when the inner folder is done', () => {
-    expect(footerTotal([music, outkast], new Map([['o', counted(13, 5)], ['m', 'counting']]))).toEqual({ kind: 'counting', folders: 2 });
-    expect(footerTotal([music], new Map())).toEqual({ kind: 'counting', folders: 1 });
+  it('counts while a ticked folder is being counted, even when another is done', () => {
+    expect(footerTotal([music, tracks], [], new Map<string, Tally>([['t', counted(13, 5)], ['m', 'counting']]))).toEqual({ kind: 'counting', folders: 2 });
+    expect(footerTotal([music], [], new Map())).toEqual({ kind: 'counting', folders: 1 });
   });
 
   it('says the tracks could not be counted when one count failed, never a smaller number', () => {
-    expect(footerTotal([music, tracks], new Map([['m', counted(62, 5)], ['t', 'failed']]))).toEqual({ kind: 'failed' });
+    expect(footerTotal([music, tracks], [], new Map([['m', counted(62, 5)], ['t', 'failed']]))).toEqual({ kind: 'failed' });
   });
 
   it('says at least when a count stopped early', () => {
-    const total = footerTotal([music, tracks], new Map([['m', counted(2000, 5, false)], ['t', counted(11, 5)]]));
+    const total = footerTotal([music, tracks], [], new Map([['m', counted(2000, 5, false)], ['t', counted(11, 5)]]));
     expect(total).toEqual({ kind: 'sum', tracks: 2011, atLeast: true, folders: 2, bytes: 10 });
   });
 
@@ -81,23 +95,21 @@ describe('the folder the right pane shows', () => {
     accountName: null,
     canWrite: false,
     folders,
+    excluded: [],
     trackCount: 0,
     missingCount: 0,
     scanning: false,
     lastScanAt: 0,
     lastScanResult: null,
   });
-  const suggested = [{ id: 's1', path: '/Vinyl rips', name: 'Vinyl rips' }];
   const picked = { id: 'p', path: '/Photos', name: 'Photos' };
 
   // The folders saved when the window opened, not the ticks: ticking a folder in the pane must not move
   // the pane into it.
-  it('is the one the person chose, else the first saved, else the first suggested, else the root', () => {
-    expect(chosenFolder(picked, saved(folder('t1', '/Music/OutKast')), suggested)).toEqual(picked);
-    expect(chosenFolder(null, saved(folder('t1', '/Music/OutKast')), suggested)).toEqual({ id: 't1', path: '/Music/OutKast', name: 'OutKast' });
-    expect(chosenFolder(null, saved(), suggested)).toEqual(suggested[0]);
-    expect(chosenFolder(null, saved(), null)).toBeNull();
-    expect(chosenFolder(null, saved(), [])).toBeNull();
+  it('is the one the person chose, else the first saved, else the root', () => {
+    expect(chosenFolder(picked, saved(folder('t1', '/Music/OutKast')))).toEqual(picked);
+    expect(chosenFolder(null, saved(folder('t1', '/Music/OutKast')))).toEqual({ id: 't1', path: '/Music/OutKast', name: 'OutKast' });
+    expect(chosenFolder(null, saved())).toBeNull();
   });
 });
 

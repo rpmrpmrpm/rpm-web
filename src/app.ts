@@ -10,6 +10,7 @@ import { changeOfHeart, everyHeart } from './social/hearts';
 import { PresenceBeat } from './social/presence';
 import { ListeningShare, type Playing } from './social/listening';
 import { Api } from './api/http';
+import type { LinkAccess } from './api/wire';
 import { Profiles } from './api/profile';
 import { Session } from './api/session';
 import { LOCK_SCREEN_ART, Player } from './audio/player';
@@ -228,6 +229,28 @@ catalogue.onChange(() => {
 });
 
 const signedIn = (): string | null => session.user?.userId || null;
+
+// The access the linked storage card was last shown with in this browser, per account, or null when it was
+// hidden. With it, Settings knows before the cloud answers that the card will be there.
+const LINKED_CARD_PREFIX = 'rpm-linked-card-';
+export const linkedCardShown = {
+  get(): LinkAccess | null {
+    try {
+      const kept = localStorage.getItem(LINKED_CARD_PREFIX + signedIn());
+      return kept === 'allowed' || kept === 'refused' || kept === 'unknown' ? kept : null;
+    } catch {
+      return null;
+    }
+  },
+  set(access: LinkAccess | null) {
+    try {
+      if (access) localStorage.setItem(LINKED_CARD_PREFIX + signedIn(), access);
+      else localStorage.removeItem(LINKED_CARD_PREFIX + signedIn());
+    } catch {
+      // The card then appears once the list is read.
+    }
+  },
+};
 
 // What this browser last published the hearts under, per account: the profile's favoritesSince.
 const PUBLISHED_PREFIX = 'rpm.favoritesPublishedFor.';

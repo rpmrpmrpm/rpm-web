@@ -3,13 +3,14 @@
   // Link, Sign in, Refresh, Folders and Unlink, as on the desktop. The flow is in LinkedStorage.
   import { onDestroy } from 'svelte';
 
-  import { cloud, session } from '../../app';
+  import { cloud, linkedCardShown, session } from '../../app';
   import { icons } from '../../design/icons';
   import { entryFor, replacePrompt, say, unlinkPrompt } from '../../linked/card';
   import { LINKED_CHANNEL, takeKept } from '../../linked/hand-back';
   import { LinkedStorage } from '../../linked/linking.svelte';
   import { text } from '../../strings/loc';
   import Window from '../import/Window.svelte';
+  import RecordSpinner from '../library/RecordSpinner.svelte';
   import LinkedFolders from './LinkedFolders.svelte';
 
   const channel = new BroadcastChannel(LINKED_CHANNEL);
@@ -23,6 +24,8 @@
       finish: (provider, state, code, replace) => session.finishStorage(provider, state, code, replace),
       openTab: () => window.open('', '_blank'),
       go: (url) => location.assign(url),
+      shownBefore: () => linkedCardShown.get(),
+      keepShown: (access) => linkedCardShown.set(access),
     },
     channel,
   );
@@ -49,12 +52,14 @@
   }
 </script>
 
-{#if card.visible}
+{#if card.visible || card.loading}
   <section class="card">
     <h4><i class="icon">{icons.link}</i>{text('Linked_Heading')}</h4>
     <p class="dim">{text('Linked_Intro')}</p>
 
-    {#if card.view.kind === 'failed'}
+    {#if card.loading}
+      <p class="loading" role="status"><RecordSpinner size={28} />{text('Linked_Loading')}</p>
+    {:else if card.view.kind === 'failed'}
       <p class="error">{text('Linked_LoadFailed')}</p>
       <div class="row">
         <button class="glass-button" disabled={card.busy} onclick={() => card.load()}><i class="icon">{icons.refresh}</i>{text('Linked_Retry')}</button>
@@ -151,6 +156,14 @@
   p {
     margin: 0;
     font-size: 13px;
+  }
+
+  .loading {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    min-height: 60px;
+    color: rgb(255 255 255 / 0.72);
   }
 
   .dim {

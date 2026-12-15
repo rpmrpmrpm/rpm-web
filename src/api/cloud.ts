@@ -5,7 +5,6 @@ import type { ListPlaysEntry } from '../library/list-plays';
 import type { CloudListen, PlaysEntry, PlaysRow } from '../library/plays';
 import {
   readDriveContents,
-  readDriveFolders,
   readFolderCount,
   readFolderTally,
   readLinked,
@@ -17,7 +16,6 @@ import {
   type CloudStream,
   type CloudTrack,
   type DriveContents,
-  type DriveFolder,
   type FolderTally,
   type LinkedFolder,
   type LinkedList,
@@ -122,15 +120,10 @@ export class CloudClient {
     return this.api.json(`cloud/linked/${encodeURIComponent(provider)}/folders/tally?${query}`, readFolderTally);
   }
 
-  // Folders that hold music, for the folder picker to offer first. OneDrive can take ten seconds.
-  suggestFolders(provider: string): Promise<DriveFolder[]> {
-    return this.api.json(`cloud/linked/${encodeURIComponent(provider)}/suggest`, readDriveFolders);
-  }
-
   // Replaces the folders rpm reads and starts a scan. The scan removes the tracks of a folder that is no
-  // longer in the list.
-  async setFolders(provider: string, folders: LinkedFolder[]): Promise<void> {
-    await this.api.call(`cloud/linked/${encodeURIComponent(provider)}/folders`, { method: 'PUT', body: { folders } });
+  // longer read. excluded: the folders inside them to leave out (see LinkedSourceEntry).
+  async setFolders(provider: string, folders: LinkedFolder[], excluded: LinkedFolder[]): Promise<void> {
+    await this.api.call(`cloud/linked/${encodeURIComponent(provider)}/folders`, { method: 'PUT', body: { folders, excluded } });
   }
 
   // Scans the account's folders now, rather than at the provider's next change or the daily scan. The cloud

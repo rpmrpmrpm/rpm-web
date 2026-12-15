@@ -48,6 +48,10 @@ export interface LinkedServices {
   openTab(): Tab | null;
   // Sends this tab to an address.
   go(url: string): void;
+  // The access the card was last shown with to this account, kept between visits, or null when it was hidden
+  // or never shown.
+  shownBefore(): LinkAccess | null;
+  keepShown(access: LinkAccess | null): void;
 }
 
 export type LinkedView =
@@ -58,8 +62,9 @@ export type LinkedView =
 
 // The access the card is drawn with, or null when the card is hidden. The server decides who may link, so the
 // card waits for its answer: it is hidden while the list loads, when nobody is signed in, and when there are
-// no rows. An answer that could not decide ('unknown') and a list that could not be read never show the card
-// to an account that was not shown it. `before` is the access the card was last shown with, or null. An
+// no rows. While the list loads, an account that was shown the card before sees that it loads (see loading).
+// An answer that could not decide ('unknown') and a list that could not be read never show the card to an
+// account that was not shown it. `before` is the access the card was last shown with, or null. An
 // unknown answer is drawn with it, so a short failure on the server does not change the card. A failed list
 // shows the card, with Retry, only when it was shown before.
 export function shownWith(view: LinkedView, before: LinkAccess | null): LinkAccess | null {
@@ -123,6 +128,12 @@ export class LinkedStorage {
     return this.shown !== null;
   }
 
+  // Whether the list is being read for the first time and the card was shown to this account before. The card
+  // then stands in its place and says that it loads, so it does not push the page down when it arrives.
+  get loading(): boolean {
+    return this.view.kind === 'loading' && this.services.signedIn() && this.services.shownBefore() !== null;
+  }
+
   async load(): Promise<void> {
     const ticket = ++this.reads;
     clearTimeout(this.scanRead);
@@ -138,7 +149,8 @@ export class LinkedStorage {
       read = { kind: 'failed' };
     }
     if (ticket !== this.reads) return;
-    this.shown = shownWith(read, this.shown);
+    this.shown = shownWith(read, this.shown ?? this.services.shownBefore());
+    if (read.kind === 'ready') this.services.keepShown(this.shown);
     this.view = read;
     // The count and "(scanning)" change while a scan runs, so the card reads them again until it ends.
     if (read.kind === 'ready' && read.sources.some((source) => source.scanning)) this.scanRead = setTimeout(() => void this.load(), SCAN_READ_MS);

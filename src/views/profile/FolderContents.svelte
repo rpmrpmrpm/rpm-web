@@ -1,6 +1,6 @@
 <script lang="ts">
   // The right pane of the folder picker: what is directly in the chosen folder. A head with the folder's
-  // cover and a line of facts, then its folders, which can be ticked and opened, then its audio files with
+  // cover and a line of facts, then its folders, which can be selected and opened, then its audio files with
   // the track number and title read from each file name.
   //
   // state is the read of the folder: its contents, 'reading', 'failed', or undefined before the read
@@ -11,13 +11,17 @@
   import { icons } from '../../design/icons';
   import { say } from '../../linked/card';
   import { bytesText, nameOf, summaryLine } from '../../linked/picker';
+  import type { Selection } from '../../linked/folders';
   import { text } from '../../strings/loc';
+  import RecordSpinner from '../library/RecordSpinner.svelte';
+  import FolderTick from './FolderTick.svelte';
 
   let {
     folder,
     rootName,
     state,
-    ticked,
+    selection,
+    locked,
     onTick,
     onPick,
     onRetry,
@@ -26,8 +30,9 @@
     folder: DriveFolder | null;
     rootName: string;
     state: DriveContents | 'reading' | 'failed' | undefined;
-    ticked: (id: string) => boolean;
-    onTick: (folder: DriveFolder, box: HTMLInputElement) => void;
+    selection: (folder: DriveFolder) => Selection;
+    locked: (folder: DriveFolder) => boolean;
+    onTick: (folder: DriveFolder) => void;
     onPick: (folder: DriveFolder) => void;
     onRetry: () => void;
   } = $props();
@@ -66,11 +71,9 @@
     <button class="glass-button" onclick={onRetry}><i class="icon">{icons.refresh}</i>{text('Linked_Retry')}</button>
   </div>
 {:else if !contents}
-  <!-- The folder is being read. -->
-  <div class="rows" aria-busy="true">
-    {#each [0, 1, 2, 3, 4, 5] as row (row)}
-      <div class="skeleton" style:animation-delay="{row * 90}ms" style:width="{88 - ((row * 13) % 30)}%"></div>
-    {/each}
+  <div class="reading" role="status">
+    <RecordSpinner size={52} />
+    <p>{text('Linked_ReadingFolder', folder?.name ?? rootName)}</p>
   </div>
 {:else if contents.folders.length === 0 && contents.files.length === 0}
   <p class="dim" in:fade={{ duration: ms(200) }}>{text('Linked_FolderEmpty')}</p>
@@ -78,10 +81,7 @@
   <div class="rows">
     {#each contents.folders as child, index (child.id)}
       <div class="row folder" in:fly={{ y: 4, duration: ms(220), delay: after(index) }}>
-        <label class="tick">
-          <input type="checkbox" checked={ticked(child.id)} onchange={(event) => onTick(child, event.currentTarget)} aria-label={child.name} />
-          <span class="box"></span>
-        </label>
+        <FolderTick state={selection(child)} locked={locked(child)} label={child.name} onTick={() => onTick(child)} />
         <button class="open" onclick={() => onPick(child)}>
           <i class="icon glyph">{icons.folderClosed}</i><span class="name">{child.name}</span><i class="icon go">{icons.forward}</i>
         </button>
@@ -232,22 +232,19 @@
     text-align: right;
   }
 
-  .skeleton {
-    height: 14px;
-    margin: 7px 6px;
-    border-radius: 7px;
-    background: linear-gradient(90deg, rgb(255 255 255 / 0.05), rgb(255 255 255 / 0.13), rgb(255 255 255 / 0.05));
-    background-size: 200% 100%;
-    animation: shimmer 1.3s ease-in-out infinite;
+  .reading {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    align-items: center;
+    justify-content: center;
+    min-height: 180px;
+    color: rgb(255 255 255 / 0.72);
+    font-size: 12.5px;
   }
 
-  @keyframes shimmer {
-    from {
-      background-position: 100% 0;
-    }
-    to {
-      background-position: -100% 0;
-    }
+  .reading p {
+    margin: 0;
   }
 
   .failed {
@@ -268,62 +265,5 @@
     margin: 12px 6px;
     color: rgb(255 255 255 / 0.55);
     font-size: 12px;
-  }
-
-  /* The tick: the box drawn in the provider's colour, over a check box that keeps the keyboard and the
-     screen reader. Also in LinkedFolders.svelte; change both. */
-  .tick {
-    position: relative;
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 18px;
-    height: 18px;
-    cursor: pointer;
-  }
-
-  .tick input {
-    position: absolute;
-    inset: 0;
-    margin: 0;
-    opacity: 0;
-    cursor: pointer;
-  }
-
-  .box {
-    width: 16px;
-    height: 16px;
-    box-sizing: border-box;
-    border: 1.5px solid rgb(255 255 255 / 0.4);
-    border-radius: 5px;
-    transition:
-      background 0.15s,
-      border-color 0.15s,
-      box-shadow 0.2s;
-  }
-
-  .tick input:checked + .box {
-    border-color: var(--p1);
-    background: var(--p1) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.6 2.6L12 5.6' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
-    box-shadow: 0 0 0 3px var(--glow);
-    animation: pop 0.25s var(--move);
-  }
-
-  .tick input:focus-visible + .box {
-    outline: 2px solid var(--p2);
-    outline-offset: 2px;
-  }
-
-  @keyframes pop {
-    50% {
-      transform: scale(1.18);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .skeleton,
-    .tick input:checked + .box {
-      animation: none;
-    }
   }
 </style>

@@ -112,13 +112,15 @@ async function linkedRoutes(page, list) {
       { id: 'id:1', path: '/Music', name: 'Music' },
       { id: 'id:3', path: '/Archive', name: 'Archive' },
     ],
-    'id:3': [{ id: 'id:4', path: '/Archive/Live', name: 'Live' }],
+    'id:3': [
+      { id: 'id:4', path: '/Archive/Live', name: 'Live' },
+      { id: 'id:5', path: '/Archive/Talk', name: 'Talk' },
+    ],
   };
   await page.route(`${site}/api/cloud/linked**`, (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname.replace('/api/', '');
     if (path === 'cloud/linked') return list(route);
-    if (path === 'cloud/linked/dropbox/suggest') return answer(route, 200, { folders: [{ id: 'id:2', path: '/Rips', name: 'Rips' }] });
     if (path === 'cloud/linked/dropbox/folders/contents') return answer(route, 200, { folders: contents[url.searchParams.get('parent') ?? ''] ?? [], files: [] });
     if (path === 'cloud/linked/dropbox/folders/tally') return answer(route, 200, { tracks: 12, bytes: 400000000, complete: true });
     return answer(route, 404, {});
@@ -168,7 +170,7 @@ test('on a phone with an empty library, /?supporter opens the Account tab at the
 
 test('the cloud page lists linked storage, and the folders open over Settings', async () => {
   const { page, problems, close } = await open();
-  const dropbox = { provider: 'dropbox', state: 'linked', accountName: 'Ann', folders: [{ id: 'id:1', path: '/Music' }], trackCount: 12, scanning: false };
+  const dropbox = { provider: 'dropbox', state: 'linked', accountName: 'Ann', folders: [{ id: 'id:1', path: '/Music' }], excluded: [], trackCount: 12, scanning: false };
   await linkedRoutes(page, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sources: [dropbox], access: 'allowed' }) }));
 
   await settings(page, 'Cloud');
@@ -180,23 +182,29 @@ test('the cloud page lists linked storage, and the folders open over Settings', 
   assert.match(rows[2], /Google Drive.*Coming later/);
 
   await page.click('.accounts li >> nth=0 >> button:has-text("Folders")');
-  // The left pane: the suggested folders by their path, then the folders of the drive as a tree, whose rows
-  // have an opener.
+  // The left pane: the folders of the drive as a tree, whose rows have an opener, then the selected folders.
   const picker = '[role=dialog][aria-label="Dropbox"]';
   const folderRows = `${picker} .panes > .pane:first-child .row`;
   const treeRow = (name) => `${folderRows}:has(.opener):has(input[aria-label="${name}"])`;
-  await page.waitForSelector(`${folderRows}:has(input[aria-label="Rips"])`);
   await page.waitForSelector(treeRow('Archive'));
-  const ticks = () => page.$$eval(folderRows, (all) => all.map((row) => `${row.querySelector('.name').textContent.trim()}:${row.querySelector('input').checked}`));
-  assert.deepEqual(await ticks(), ['Music:true', 'Rips:false', 'Music:true', 'Archive:false']);
+  const ticks = () => page.$$eval(folderRows, (all) => all.map((row) => `${row.querySelector('.name .label').textContent.trim()}:${row.querySelector('input').indeterminate ? 'part' : row.querySelector('input').checked}`));
+  assert.deepEqual(await ticks(), ['Music:true', 'Archive:false', 'Music:true']);
 
-  // Both boxes of a folder follow one tick.
+  // A folder that is deselected leaves the selected folders, and with none selected a line says what to do.
   await page.click(`${treeRow('Music')} label.tick`);
-  assert.deepEqual(await ticks(), ['Music:false', 'Rips:false', 'Music:false', 'Archive:false']);
+  assert.deepEqual(await ticks(), ['Music:false', 'Archive:false']);
+  await page.waitForSelector(`${picker} .selected >> text=Select the folders you want to import above.`);
+  await page.click(`${treeRow('Archive')} label.tick`);
 
   // A folder opens one level, with its folders under it.
   await page.click(`${treeRow('Archive')} button.opener[aria-expanded=false]`);
   await page.waitForSelector(treeRow('Live'));
+  assert.deepEqual(await ticks(), ['Music:false', 'Archive:true', 'Live:true', 'Talk:true', 'Archive:true']);
+
+  // A folder inside a selected one can be left out, which makes the selected one partly selected.
+  await page.waitForSelector(`${treeRow('Talk')} input:enabled`);
+  await page.click(`${treeRow('Talk')} label.tick`);
+  assert.deepEqual(await ticks(), ['Music:false', 'Archive:part', 'Live:true', 'Talk:false', 'Archive:part']);
   assert.equal(await page.$eval(`${treeRow('Archive')} button.opener`, (key) => key.getAttribute('aria-expanded')), 'true');
 
   // Escape closes the picker and leaves Settings open.
@@ -207,7 +215,7 @@ test('the cloud page lists linked storage, and the folders open over Settings', 
   await close();
 });
 
-test('the folder picker ticks no folder past the limit of the cloud', async () => {
+test('the folder picker selects no folder past the limit of the cloud', async () => {
   const { page, problems, close } = await open();
   const folders = Array.from({ length: 50 }, (_, i) => ({ id: `id:f${i}`, path: `/F${i}` }));
   const dropbox = { provider: 'dropbox', state: 'linked', accountName: 'Ann', folders, trackCount: 12, scanning: false };
@@ -216,12 +224,12 @@ test('the folder picker ticks no folder past the limit of the cloud', async () =
   await settings(page, 'Cloud');
   await page.click('.accounts li >> nth=0 >> button:has-text("Folders")');
   const picker = '[role=dialog][aria-label="Dropbox"]';
-  const rips = `${picker} .panes > .pane:first-child .row:has(input[aria-label="Rips"])`;
-  await page.waitForSelector(rips);
+  const music = `${picker} .tree .row:has(input[aria-label="Music"])`;
+  await page.waitForSelector(music);
 
-  await page.click(`${rips} label.tick`);
+  await page.click(`${music} label.tick`);
   await page.waitForSelector(`${picker} >> text=You can choose up to 50 folders.`);
-  assert.equal(await page.$eval(`${rips} input`, (box) => box.checked), false);
+  assert.equal(await page.$eval(`${music} input`, (box) => box.checked), false);
   assert.deepEqual(problems, []);
   await close();
 });
