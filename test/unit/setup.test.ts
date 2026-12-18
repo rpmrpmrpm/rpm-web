@@ -64,8 +64,16 @@ describe('the setup', () => {
     expect(() => endSetup(broken, broken, 'u1')).not.toThrow();
   });
 
-  it('numbers its five steps from one', () => {
+  it('numbers its six steps from one, with the phone apps after the import', () => {
     expect(stepNumber('region')).toBe(1);
-    expect(stepNumber('done')).toBe(5);
+    expect(stepNumber('import')).toBe(2);
+    expect(stepNumber('phones')).toBe(3);
+    expect(stepNumber('done')).toBe(6);
+  });
+
+  it('goes on at the phone step after the page reloads there', () => {
+    const tab = memory();
+    keepStep(tab, 'phones');
+    expect(openingStep(memory(), tab, 'u1', false)).toBe('phones');
   });
 });

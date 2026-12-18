@@ -1,6 +1,6 @@
 <script lang="ts">
   // The setup, as the desktop's first-run wizard: a welcome, then the language and country, the first music, the
-  // look, the layout of the library, and done. It lies over the whole window until it is finished. Every choice
+  // phone apps, the look, the layout of the library, and done. It lies over the whole window until it is finished. Every choice
   // here is also in Settings, in the radio pane or at the top of the library, so nothing is lost by skipping it.
   import { onDestroy, onMount } from 'svelte';
   import { fade } from 'svelte/transition';
@@ -8,6 +8,10 @@
   import { importQueue, radioDirectory, session } from '../../app';
   import { backdrop, BACKDROPS, effectiveId } from '../../design/backdrop.svelte';
   import { icons } from '../../design/icons';
+  import appStoreCode from '../../design/images/setup/qr-app-store.svg';
+  import googlePlayCode from '../../design/images/setup/qr-google-play.svg';
+  import appleMark from '@fortawesome/fontawesome-free/svgs/brands/apple.svg?raw';
+  import googlePlayMark from '@fortawesome/fontawesome-free/svgs/brands/google-play.svg?raw';
   import wallPicture from '../../design/images/setup/layout-wall.jpg';
   import listPicture from '../../design/images/setup/layout-list.jpg';
   import tablePicture from '../../design/images/setup/layout-table.jpg';
@@ -159,8 +163,15 @@
 
   function importNow() {
     void runImport();
-    go('look');
+    go('phones');
   }
+
+  // The phone apps. Each store has a code to scan with the phone, made from its link (see qr-*.svg), and a button
+  // for a browser that is on the phone already. The marks are Font Awesome Free's (CC BY 4.0).
+  const STORES = [
+    { id: 'app-store', name: 'App Store', link: 'https://apps.apple.com/app/id6793251865', code: appStoreCode, mark: appleMark, line: 'Web_SetupPhonesIos' },
+    { id: 'google-play', name: 'Google Play', link: 'https://play.google.com/store/apps/details?id=com.rpm.player', code: googlePlayCode, mark: googlePlayMark, line: 'Web_SetupPhonesAndroid' },
+  ];
 
   // The look. The picture changes behind the setup as it is picked, so the choice is seen.
   let backdropNote = $state('');
@@ -264,6 +275,21 @@
                 <button class="glass-button" disabled={reading} onclick={change}>{text('Settings_Change')}</button>
               </div>
             {/if}
+          {:else if step === 'phones'}
+            <h1>{text('Web_SetupPhonesTitle')}</h1>
+            <p class="lead">{text('Web_SetupPhonesBody')}</p>
+            <div class="stores">
+              {#each STORES as store (store.id)}
+                <div class="store">
+                  <img class="code" src={store.code} alt="" />
+                  <a class="glass-button badge" href={store.link} target="_blank" rel="noopener noreferrer">
+                    <span class="mark" aria-hidden="true">{@html store.mark}</span>{store.name}
+                  </a>
+                  <span>{text(store.line)}</span>
+                </div>
+              {/each}
+            </div>
+            <p class="note scan">{text('Web_SetupPhonesScan')}</p>
           {:else if step === 'look'}
             <h1>{text('Wizard_LookTitle')}</h1>
             <h2>{text('Settings_Background')}</h2>
@@ -310,10 +336,12 @@
             {#if step === 'region'}
               <button class="glass-button primary go" onclick={regionDone}>{text('Wizard_Next')}<i class="icon">{icons.forward}</i></button>
             {:else if step === 'import'}
-              <button class="glass-button go" onclick={() => go('look')}>{text('Wizard_SkipForNow')}</button>
+              <button class="glass-button go" onclick={() => go('phones')}>{text('Wizard_SkipForNow')}</button>
               {#if source !== null}
                 <button class="glass-button primary go" disabled={reading || importing.running || importable === 0} onclick={importNow}><i class="icon">{icons.import}</i>{text('Wizard_GoImport')}</button>
               {/if}
+            {:else if step === 'phones'}
+              <button class="glass-button primary go" onclick={() => go('look')}>{text('Wizard_Next')}<i class="icon">{icons.forward}</i></button>
             {:else if step === 'look'}
               <button class="glass-button primary go" onclick={() => go('layout')}>{text('Wizard_Next')}<i class="icon">{icons.forward}</i></button>
             {:else if step === 'layout'}
@@ -670,6 +698,63 @@
     color: var(--accent);
   }
 
+  .stores {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    justify-content: center;
+    margin-top: 10px;
+  }
+
+  .store {
+    display: grid;
+    gap: 12px;
+    justify-items: center;
+    box-sizing: border-box;
+    width: 230px;
+    padding: 22px 20px 18px;
+    border: 1px solid rgb(255 255 255 / 0.17);
+    border-radius: 14px;
+    background: rgb(255 255 255 / 0.075);
+  }
+
+  /* Dark modules on white, as a phone camera reads them best. */
+  .store .code {
+    box-sizing: border-box;
+    width: 150px;
+    height: 150px;
+    padding: 12px;
+    border-radius: 10px;
+    background: #fff;
+  }
+
+  .store .badge {
+    gap: 9px;
+    height: 40px;
+    padding: 0 20px;
+    color: #fff;
+    font-size: 15px;
+    font-weight: 700;
+    text-decoration: none;
+  }
+
+  .store .mark {
+    display: inline-flex;
+    width: 17px;
+    height: 17px;
+  }
+
+  .store .mark :global(svg) {
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+  }
+
+  .store > span {
+    color: rgb(255 255 255 / 0.55);
+    font-size: 12.5px;
+  }
+
   .pitch {
     display: grid;
     gap: 10px;
@@ -759,6 +844,12 @@
 
     .layout {
       width: 100%;
+    }
+
+    /* On a phone the store opens from its button. A code to scan with the same phone is of no use. */
+    .store .code,
+    .scan {
+      display: none;
     }
   }
 </style>

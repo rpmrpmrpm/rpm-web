@@ -47,7 +47,7 @@ test('an empty library opens on the setup, which ends at the Import pane with wh
   await page.waitForSelector('.setup .hello');
   await page.click('.setup .hello button:has-text("Continue")');
   await page.waitForSelector('.setup h1:has-text("Country and language")');
-  assert.equal(await page.textContent('.setup .kicker'), 'Step 1 of 5');
+  assert.equal(await page.textContent('.setup .kicker'), 'Step 1 of 6');
   await page.selectOption('#setup-country', 'NL');
   await next(page);
   assert.equal(await page.evaluate(() => localStorage.getItem('rpm.radioCountry')), 'NL');
@@ -62,6 +62,16 @@ test('an empty library opens on the setup, which ends at the Import pane with wh
   await page.click('.setup .tile:has-text("Try our tracks")');
   await page.waitForSelector('.setup .chosen:has-text("3 tracks ticked for import")', { timeout: 20000 });
   await page.click('.setup footer button:has-text("Skip for now")');
+
+  // The phone apps: a link and a code for each store. An image that did not load has no width.
+  await page.waitForSelector('.setup h1:has-text("Get rpm on your phone")');
+  // The step before is still fading out for a moment, so the kicker is read from the step that has the heading.
+  assert.equal(await page.textContent('.setup .step:has(h1:has-text("Get rpm on your phone")) .kicker'), 'Step 3 of 6');
+  assert.equal(await page.getAttribute('.setup .store a:has-text("App Store")', 'href'), 'https://apps.apple.com/app/id6793251865');
+  assert.equal(await page.getAttribute('.setup .store a:has-text("Google Play")', 'href'), 'https://play.google.com/store/apps/details?id=com.rpm.player');
+  await page.waitForFunction(() => [...document.querySelectorAll('.setup .store .code')].every((code) => code.complete));
+  assert.deepEqual(await page.$$eval('.setup .store .code', (codes) => codes.map((code) => code.naturalWidth > 0)), [true, true]);
+  await next(page);
 
   await page.waitForSelector('.setup h1:has-text("Make rpm your own")');
   await page.click('.setup .picture:has-text("Night")');
