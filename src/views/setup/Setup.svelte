@@ -164,15 +164,15 @@
 
   function importNow() {
     void runImport();
-    go('phones');
+    go('look');
   }
 
   // The phone apps. On a computer the listener picks a phone, and the code of its store shows, made from the store's
   // link (see qr-*.svg), with the store's button under it. One code at a time, so the camera cannot read the other
-  // one. On a phone there is nothing to scan: both store buttons show instead. The marks are Font Awesome Free's
-  // (CC BY 4.0).
-  const APP_STORE = { id: 'app-store', name: 'App Store', link: 'https://apps.apple.com/app/id6793251865', code: appStoreCode, mark: appleMark, phone: 'Web_SetupPhonesPickIphone', phoneMark: appleMark, line: 'Web_SetupPhonesIos' };
-  const GOOGLE_PLAY = { id: 'google-play', name: 'Google Play', link: 'https://play.google.com/store/apps/details?id=com.rpm.player', code: googlePlayCode, mark: googlePlayMark, phone: 'Web_SetupPhonesPickAndroid', phoneMark: androidMark, line: 'Web_SetupPhonesAndroid' };
+  // one. On a phone there is nothing to scan: both store buttons show instead, side by side. The buttons are drawn
+  // like the stores' own badges, as on the website. The marks are Font Awesome Free's (CC BY 4.0).
+  const APP_STORE = { id: 'app-store', name: 'App Store', link: 'https://apps.apple.com/app/id6793251865', code: appStoreCode, mark: appleMark, phone: 'Web_SetupPhonesPickIphone', phoneMark: appleMark, over: 'Web_SetupPhonesOnAppStore' };
+  const GOOGLE_PLAY = { id: 'google-play', name: 'Google Play', link: 'https://play.google.com/store/apps/details?id=com.rpm.player', code: googlePlayCode, mark: googlePlayMark, phone: 'Web_SetupPhonesPickAndroid', phoneMark: androidMark, over: 'Web_SetupPhonesOnGooglePlay' };
   const STORES = [APP_STORE, GOOGLE_PLAY];
   let pickedStoreId = $state(APP_STORE.id);
   const pickedStore = $derived(STORES.find((store) => store.id === pickedStoreId) ?? APP_STORE);
@@ -291,21 +291,20 @@
                 {/each}
               </div>
               <img class="code" src={pickedStore.code} alt="" />
-              <a class="glass-button badge" href={pickedStore.link} target="_blank" rel="noopener noreferrer">
-                <span class="mark" aria-hidden="true">{@html pickedStore.mark}</span>{pickedStore.name}
+              <a class="badge" href={pickedStore.link} target="_blank" rel="noopener noreferrer">
+                <span class="mark" aria-hidden="true">{@html pickedStore.mark}</span><span class="name"><small>{text(pickedStore.over)}</small>{pickedStore.name}</span>
               </a>
               <span class="hint">{text('Web_SetupPhonesScan')}</span>
             </div>
             <div class="stores">
               {#each STORES as store (store.id)}
-                <div class="store">
-                  <a class="glass-button badge" href={store.link} target="_blank" rel="noopener noreferrer">
-                    <span class="mark" aria-hidden="true">{@html store.mark}</span>{store.name}
-                  </a>
-                  <span class="hint">{text(store.line)}</span>
-                </div>
+                <a class="badge" href={store.link} target="_blank" rel="noopener noreferrer">
+                  <span class="mark" aria-hidden="true">{@html store.mark}</span><span class="name"><small>{text(store.over)}</small>{store.name}</span>
+                </a>
               {/each}
             </div>
+            <!-- A store button on a phone leaves the page, and an upload stops while the page is away. -->
+            {#if importing.running}<p class="lead">{text('Web_ImportKeepOpen')}</p>{/if}
           {:else if step === 'look'}
             <h1>{text('Wizard_LookTitle')}</h1>
             <h2>{text('Settings_Background')}</h2>
@@ -352,16 +351,16 @@
             {#if step === 'region'}
               <button class="glass-button primary go" onclick={regionDone}>{text('Wizard_Next')}<i class="icon">{icons.forward}</i></button>
             {:else if step === 'import'}
-              <button class="glass-button go" onclick={() => go('phones')}>{text('Wizard_SkipForNow')}</button>
+              <button class="glass-button go" onclick={() => go('look')}>{text('Wizard_SkipForNow')}</button>
               {#if source !== null}
                 <button class="glass-button primary go" disabled={reading || importing.running || importable === 0} onclick={importNow}><i class="icon">{icons.import}</i>{text('Wizard_GoImport')}</button>
               {/if}
             {:else if step === 'phones'}
-              <button class="glass-button primary go" onclick={() => go('look')}>{text('Wizard_Next')}<i class="icon">{icons.forward}</i></button>
+              <button class="glass-button primary go" onclick={() => go('done')}>{text('Wizard_Next')}<i class="icon">{icons.forward}</i></button>
             {:else if step === 'look'}
               <button class="glass-button primary go" onclick={() => go('layout')}>{text('Wizard_Next')}<i class="icon">{icons.forward}</i></button>
             {:else if step === 'layout'}
-              <button class="glass-button primary go" onclick={() => go('done')}>{text('Wizard_Next')}<i class="icon">{icons.forward}</i></button>
+              <button class="glass-button primary go" onclick={() => go('phones')}>{text('Wizard_Next')}<i class="icon">{icons.forward}</i></button>
             {:else}
               <button class="glass-button primary go" onclick={onDone}>{text('Wizard_Finish')}<i class="icon">{icons.forward}</i></button>
             {/if}
@@ -771,25 +770,51 @@
     background: #fff;
   }
 
-  /* On a phone: the two store buttons, one under the other. */
+  /* On a phone: the two store buttons, side by side. */
   .stores {
     display: none;
   }
 
-  .store {
-    display: grid;
-    gap: 8px;
-    justify-items: center;
+  /* A store's button, drawn like the stores' own badges: white on black, the mark on the left, a small line over
+     the store's name. The same as the website's. */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    box-sizing: border-box;
+    height: 50px;
+    padding: 0 16px 0 12px;
+    border: 1px solid rgb(255 255 255 / 0.6);
+    border-radius: 10px;
+    background: #000;
+    color: #fff;
+    text-decoration: none;
+    transition: border-color 0.2s ease;
   }
 
-  .badge {
-    gap: 9px;
-    height: 40px;
-    padding: 0 20px;
-    color: #fff;
-    font-size: 15px;
-    font-weight: 700;
-    text-decoration: none;
+  .badge:hover {
+    border-color: #fff;
+  }
+
+  .badge .mark {
+    width: 24px;
+    height: 24px;
+  }
+
+  .name {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.05;
+    white-space: nowrap;
+  }
+
+  .name small {
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
   }
 
   .mark {
@@ -912,9 +937,10 @@
     }
 
     .stores {
-      display: grid;
-      gap: 18px;
-      justify-items: center;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
       margin-top: 10px;
     }
   }

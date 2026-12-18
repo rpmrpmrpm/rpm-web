@@ -63,10 +63,20 @@ test('an empty library opens on the setup, which ends at the Import pane with wh
   await page.waitForSelector('.setup .chosen:has-text("3 tracks ticked for import")', { timeout: 20000 });
   await page.click('.setup footer button:has-text("Skip for now")');
 
-  // The phone apps: a link and a code for each store. An image that did not load has no width.
+  await page.waitForSelector('.setup h1:has-text("Make rpm your own")');
+  await page.click('.setup .picture:has-text("Night")');
+  assert.equal(await page.evaluate(() => localStorage.getItem('rpm-backdrop')), 'night');
+  await next(page);
+
+  await page.waitForSelector('.setup h1:has-text("How do you want to browse")');
+  await page.click('.setup .layout:has-text("Data table")');
+  assert.equal(await page.evaluate(() => localStorage.getItem('rpm-library-view')), 'table');
+  await next(page);
+
+  // The phone apps, last before the end: a link and a code for each store. An image that did not load has no width.
   await page.waitForSelector('.setup h1:has-text("Get rpm on your phone")');
   // The step before is still fading out for a moment, so the kicker is read from the step that has the heading.
-  assert.equal(await page.textContent('.setup .step:has(h1:has-text("Get rpm on your phone")) .kicker'), 'Step 3 of 6');
+  assert.equal(await page.textContent('.setup .step:has(h1:has-text("Get rpm on your phone")) .kicker'), 'Step 5 of 6');
   // On a computer one code shows at a time: the App Store's, then Google Play's when Android is picked. The two
   // store buttons for a phone screen are hidden.
   const loaded = () => page.waitForFunction(() => {
@@ -85,16 +95,6 @@ test('an empty library opens on the setup, which ends at the Import pane with wh
   assert.equal(await page.isVisible('.setup .stores'), false);
   await next(page);
 
-  await page.waitForSelector('.setup h1:has-text("Make rpm your own")');
-  await page.click('.setup .picture:has-text("Night")');
-  assert.equal(await page.evaluate(() => localStorage.getItem('rpm-backdrop')), 'night');
-  await next(page);
-
-  await page.waitForSelector('.setup h1:has-text("How do you want to browse")');
-  await page.click('.setup .layout:has-text("Data table")');
-  assert.equal(await page.evaluate(() => localStorage.getItem('rpm-library-view')), 'table');
-  await next(page);
-
   await page.waitForSelector('.setup h1:has-text("all set")');
   await page.click('.setup footer button:has-text("Open my collection")');
   await page.waitForSelector('.setup', { state: 'detached' });
@@ -107,6 +107,43 @@ test('an empty library opens on the setup, which ends at the Import pane with wh
   await page.waitForSelector('.rail');
   await page.waitForTimeout(800);
   assert.equal(await page.$('.setup'), null);
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+test('the phone step asks to keep the page open while the import from the setup uploads', async () => {
+  const { page, problems, close } = await open({ files: [] });
+  // The upload calls, answered on the page's own address. complete waits until the test lets it go.
+  let letGo = () => {};
+  const held = new Promise((done) => (letGo = done));
+  const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route(`${site}/store/**`, (route) => route.fulfill({ status: 200, body: '' }));
+  await page.route(`${site}/api/cloud/quota`, (route) => json(route, { usedBytes: 0, quotaBytes: 1e12, fileCount: 0 }));
+  await page.route(`${site}/api/cloud/upload/init`, (route) => json(route, { status: 'upload', sidecarUrl: `${site}/store/sidecar`, blobUrl: `${site}/store/blob` }));
+  await page.route(`${site}/api/cloud/upload/complete`, async (route) => {
+    await held;
+    await json(route, { usedBytes: 1, quotaBytes: 1e12, fileCount: 1 });
+  });
+  await page.route(`${site}/api/cloud/rendition/*/upload*`, (route) => json(route, { url: `${site}/store/rendition` }));
+
+  await page.click('.setup .hello button:has-text("Continue")');
+  await page.waitForSelector('.setup h1:has-text("Country and language")');
+  await next(page);
+  await page.waitForSelector('.setup h1:has-text("Import your music")');
+  await page.click('.setup .tile:has-text("Try our tracks")');
+  await page.waitForSelector('.setup .chosen:has-text("3 tracks ticked for import")', { timeout: 20000 });
+  // Only a read file is ready to import, and the length is known when the last file has been read.
+  await page.waitForFunction(() => !document.querySelector('.setup footer button.primary')?.disabled, null, { timeout: 20000 });
+  await page.click('.setup footer button.primary');
+  await page.waitForSelector('.setup h1:has-text("Make rpm your own")');
+  await next(page);
+  await page.waitForSelector('.setup h1:has-text("How do you want to browse")');
+  await next(page);
+
+  const keepOpen = '.setup .step:has(h1:has-text("Get rpm on your phone")) :text("Keep this page open until the import has finished.")';
+  await page.waitForSelector(keepOpen);
+  letGo();
+  await page.waitForSelector(keepOpen, { state: 'detached', timeout: 90000 });
   assert.deepEqual(problems, []);
   await close();
 });

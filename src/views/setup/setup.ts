@@ -1,8 +1,10 @@
 // When the setup is shown, and which step it is on. The setup is the desktop's first-run wizard, less the steps
 // a browser has no use for: the account is open already, and there is no music folder on this computer. It has
-// one step of its own: the phone apps, after the import, because the music uploaded here plays on them.
+// one step of its own: the phone apps, because the music uploaded here plays on them. It is the last step before
+// the end. On a phone, a store button takes the browser to the store app, and the page stops while it is away,
+// with any upload. Coming last, it takes the listener away only after every choice has been made.
 
-export const SETUP_STEPS = ['region', 'import', 'phones', 'look', 'layout', 'done'] as const;
+export const SETUP_STEPS = ['region', 'import', 'look', 'layout', 'phones', 'done'] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;

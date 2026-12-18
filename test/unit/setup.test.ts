@@ -64,10 +64,12 @@ describe('the setup', () => {
     expect(() => endSetup(broken, broken, 'u1')).not.toThrow();
   });
 
-  it('numbers its six steps from one, with the phone apps after the import', () => {
+  it('numbers its six steps from one, with the phone apps last before the end', () => {
     expect(stepNumber('region')).toBe(1);
     expect(stepNumber('import')).toBe(2);
-    expect(stepNumber('phones')).toBe(3);
+    expect(stepNumber('look')).toBe(3);
+    expect(stepNumber('layout')).toBe(4);
+    expect(stepNumber('phones')).toBe(5);
     expect(stepNumber('done')).toBe(6);
   });
 
