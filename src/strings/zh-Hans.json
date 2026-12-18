@@ -1207,6 +1207,8 @@
 "Web_SetupPhonesAndroid": "适用于安卓",
 "Web_SetupPhonesBody": "在 iPhone 或安卓手机上安装 rpm 应用，并用这个账户登录。你在这里上传的音乐，在手机上也能播放。",
 "Web_SetupPhonesIos": "适用于 iPhone",
+"Web_SetupPhonesPickAndroid": "安卓",
+"Web_SetupPhonesPickIphone": "iPhone",
 "Web_SetupPhonesScan": "用手机相机扫描二维码，即可打开应用商店。",
 "Web_SetupPhonesTitle": "在手机上安装 rpm",
 "Web_StarterFailed": "无法下载我们的曲目。请重试。",

@@ -67,10 +67,22 @@ test('an empty library opens on the setup, which ends at the Import pane with wh
   await page.waitForSelector('.setup h1:has-text("Get rpm on your phone")');
   // The step before is still fading out for a moment, so the kicker is read from the step that has the heading.
   assert.equal(await page.textContent('.setup .step:has(h1:has-text("Get rpm on your phone")) .kicker'), 'Step 3 of 6');
-  assert.equal(await page.getAttribute('.setup .store a:has-text("App Store")', 'href'), 'https://apps.apple.com/app/id6793251865');
-  assert.equal(await page.getAttribute('.setup .store a:has-text("Google Play")', 'href'), 'https://play.google.com/store/apps/details?id=com.rpm.player');
-  await page.waitForFunction(() => [...document.querySelectorAll('.setup .store .code')].every((code) => code.complete));
-  assert.deepEqual(await page.$$eval('.setup .store .code', (codes) => codes.map((code) => code.naturalWidth > 0)), [true, true]);
+  // On a computer one code shows at a time: the App Store's, then Google Play's when Android is picked. The two
+  // store buttons for a phone screen are hidden.
+  const loaded = () => page.waitForFunction(() => {
+    const code = document.querySelector('.setup .scan .code');
+    return code.complete && code.naturalWidth > 0;
+  });
+  assert.equal(await page.getAttribute('.setup .scan a.badge', 'href'), 'https://apps.apple.com/app/id6793251865');
+  await loaded();
+  const appStoreCode = await page.getAttribute('.setup .scan .code', 'src');
+  await page.click('.setup .scan .phones button:has-text("Android")');
+  assert.equal(await page.getAttribute('.setup .scan .phones button:has-text("Android")', 'aria-pressed'), 'true');
+  assert.equal(await page.getAttribute('.setup .scan a.badge', 'href'), 'https://play.google.com/store/apps/details?id=com.rpm.player');
+  assert.notEqual(await page.getAttribute('.setup .scan .code', 'src'), appStoreCode);
+  await loaded();
+  assert.equal(await page.$$eval('.setup .scan .code', (codes) => codes.length), 1);
+  assert.equal(await page.isVisible('.setup .stores'), false);
   await next(page);
 
   await page.waitForSelector('.setup h1:has-text("Make rpm your own")');

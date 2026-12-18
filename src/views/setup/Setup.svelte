@@ -10,6 +10,7 @@
   import { icons } from '../../design/icons';
   import appStoreCode from '../../design/images/setup/qr-app-store.svg';
   import googlePlayCode from '../../design/images/setup/qr-google-play.svg';
+  import androidMark from '@fortawesome/fontawesome-free/svgs/brands/android.svg?raw';
   import appleMark from '@fortawesome/fontawesome-free/svgs/brands/apple.svg?raw';
   import googlePlayMark from '@fortawesome/fontawesome-free/svgs/brands/google-play.svg?raw';
   import wallPicture from '../../design/images/setup/layout-wall.jpg';
@@ -166,12 +167,15 @@
     go('phones');
   }
 
-  // The phone apps. Each store has a code to scan with the phone, made from its link (see qr-*.svg), and a button
-  // for a browser that is on the phone already. The marks are Font Awesome Free's (CC BY 4.0).
-  const STORES = [
-    { id: 'app-store', name: 'App Store', link: 'https://apps.apple.com/app/id6793251865', code: appStoreCode, mark: appleMark, line: 'Web_SetupPhonesIos' },
-    { id: 'google-play', name: 'Google Play', link: 'https://play.google.com/store/apps/details?id=com.rpm.player', code: googlePlayCode, mark: googlePlayMark, line: 'Web_SetupPhonesAndroid' },
-  ];
+  // The phone apps. On a computer the listener picks a phone, and the code of its store shows, made from the store's
+  // link (see qr-*.svg), with the store's button under it. One code at a time, so the camera cannot read the other
+  // one. On a phone there is nothing to scan: both store buttons show instead. The marks are Font Awesome Free's
+  // (CC BY 4.0).
+  const APP_STORE = { id: 'app-store', name: 'App Store', link: 'https://apps.apple.com/app/id6793251865', code: appStoreCode, mark: appleMark, phone: 'Web_SetupPhonesPickIphone', phoneMark: appleMark, line: 'Web_SetupPhonesIos' };
+  const GOOGLE_PLAY = { id: 'google-play', name: 'Google Play', link: 'https://play.google.com/store/apps/details?id=com.rpm.player', code: googlePlayCode, mark: googlePlayMark, phone: 'Web_SetupPhonesPickAndroid', phoneMark: androidMark, line: 'Web_SetupPhonesAndroid' };
+  const STORES = [APP_STORE, GOOGLE_PLAY];
+  let pickedStoreId = $state(APP_STORE.id);
+  const pickedStore = $derived(STORES.find((store) => store.id === pickedStoreId) ?? APP_STORE);
 
   // The look. The picture changes behind the setup as it is picked, so the choice is seen.
   let backdropNote = $state('');
@@ -278,18 +282,30 @@
           {:else if step === 'phones'}
             <h1>{text('Web_SetupPhonesTitle')}</h1>
             <p class="lead">{text('Web_SetupPhonesBody')}</p>
+            <div class="scan">
+              <div class="phones" role="group" aria-label={text('Web_SetupPhonesTitle')}>
+                {#each STORES as store (store.id)}
+                  <button class:picked={store.id === pickedStoreId} aria-pressed={store.id === pickedStoreId} onclick={() => (pickedStoreId = store.id)}>
+                    <span class="mark" aria-hidden="true">{@html store.phoneMark}</span>{text(store.phone)}
+                  </button>
+                {/each}
+              </div>
+              <img class="code" src={pickedStore.code} alt="" />
+              <a class="glass-button badge" href={pickedStore.link} target="_blank" rel="noopener noreferrer">
+                <span class="mark" aria-hidden="true">{@html pickedStore.mark}</span>{pickedStore.name}
+              </a>
+              <span class="hint">{text('Web_SetupPhonesScan')}</span>
+            </div>
             <div class="stores">
               {#each STORES as store (store.id)}
                 <div class="store">
-                  <img class="code" src={store.code} alt="" />
                   <a class="glass-button badge" href={store.link} target="_blank" rel="noopener noreferrer">
                     <span class="mark" aria-hidden="true">{@html store.mark}</span>{store.name}
                   </a>
-                  <span>{text(store.line)}</span>
+                  <span class="hint">{text(store.line)}</span>
                 </div>
               {/each}
             </div>
-            <p class="note scan">{text('Web_SetupPhonesScan')}</p>
           {:else if step === 'look'}
             <h1>{text('Wizard_LookTitle')}</h1>
             <h2>{text('Settings_Background')}</h2>
@@ -698,37 +714,75 @@
     color: var(--accent);
   }
 
-  .stores {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 18px;
-    justify-content: center;
-    margin-top: 10px;
-  }
-
-  .store {
+  /* On a computer: the switch, the code of the phone that is picked, and its store's button. */
+  .scan {
     display: grid;
-    gap: 12px;
+    gap: 14px;
     justify-items: center;
     box-sizing: border-box;
-    width: 230px;
-    padding: 22px 20px 18px;
+    width: 300px;
+    margin-top: 10px;
+    padding: 18px 20px 18px;
     border: 1px solid rgb(255 255 255 / 0.17);
     border-radius: 14px;
     background: rgb(255 255 255 / 0.075);
   }
 
+  .phones {
+    display: flex;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 999px;
+    background: rgb(0 0 0 / 0.25);
+  }
+
+  .phones button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: rgb(255 255 255 / 0.64);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .phones button:hover {
+    color: #fff;
+  }
+
+  .phones button.picked {
+    background: rgb(255 255 255 / 0.14);
+    color: var(--accent);
+  }
+
   /* Dark modules on white, as a phone camera reads them best. */
-  .store .code {
+  .code {
     box-sizing: border-box;
-    width: 150px;
-    height: 150px;
+    width: 160px;
+    height: 160px;
     padding: 12px;
     border-radius: 10px;
     background: #fff;
   }
 
-  .store .badge {
+  /* On a phone: the two store buttons, one under the other. */
+  .stores {
+    display: none;
+  }
+
+  .store {
+    display: grid;
+    gap: 8px;
+    justify-items: center;
+  }
+
+  .badge {
     gap: 9px;
     height: 40px;
     padding: 0 20px;
@@ -738,21 +792,27 @@
     text-decoration: none;
   }
 
-  .store .mark {
+  .mark {
     display: inline-flex;
     width: 17px;
     height: 17px;
   }
 
-  .store .mark :global(svg) {
+  .phones .mark {
+    width: 15px;
+    height: 15px;
+  }
+
+  .mark :global(svg) {
     width: 100%;
     height: 100%;
     fill: currentColor;
   }
 
-  .store > span {
+  .hint {
     color: rgb(255 255 255 / 0.55);
     font-size: 12.5px;
+    text-align: center;
   }
 
   .pitch {
@@ -847,9 +907,15 @@
     }
 
     /* On a phone the store opens from its button. A code to scan with the same phone is of no use. */
-    .store .code,
     .scan {
       display: none;
+    }
+
+    .stores {
+      display: grid;
+      gap: 18px;
+      justify-items: center;
+      margin-top: 10px;
     }
   }
 </style>
