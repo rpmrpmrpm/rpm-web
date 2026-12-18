@@ -168,7 +168,8 @@ test('an import shows its progress where the list was, and asks once whether to 
 
   await page.waitForSelector('.rail');
   await page.click('.rail button:has-text("Import")');
-  await page.click('.bench button:has-text("Try our tracks")');
+  // The library is not empty, so the starter tracks are not offered. The same three files are picked instead.
+  await page.setInputFiles('.bench input[type=file][multiple]', ['starter-connect.mp3', 'starter-gymnopedie.ogg', 'starter-moonlight.ogg'].map((name) => `${root}public/starter/${name}`));
   await page.waitForSelector('.bench .pane-head:has-text("3 tracks ticked for import")', { timeout: 20000 });
   // The length is known when the last file has been read, and only a read file is ready to import.
   await page.waitForSelector('.bench :text("12:46")', { timeout: 20000 });
