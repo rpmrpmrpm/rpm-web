@@ -456,12 +456,13 @@
     opacity: 1;
   }
 
+  /* The padding under the footer keeps its keys clear of the bottom edge of the window. */
   .step {
     position: absolute;
     inset: 0;
     display: grid;
     grid-template-rows: minmax(0, 1fr) 64px;
-    padding: 0 52px;
+    padding: 0 52px 28px;
   }
 
   .body {
@@ -899,6 +900,32 @@
     font-size: 12px;
   }
 
+  /* The key that moves the setup on is a solid accent, the colour of the lit dots, so it stands out from
+     Skip and from the picture behind it. The text is dark, because white on the accent is too faint. */
+  .go.primary {
+    border-color: transparent;
+    background: var(--accent);
+    color: #02131b;
+  }
+
+  @media (hover: hover) {
+    .go.primary:not(:disabled):hover {
+      background: #4dd8ff;
+    }
+  }
+
+  /* After the hover rule, so a press shows under the pointer too. */
+  .go.primary:not(:disabled):active {
+    background: #00a6d6;
+  }
+
+  /* A key that cannot be pressed yet keeps the plain glass, so it does not look ready. */
+  .go.primary:disabled {
+    border-color: rgb(255 255 255 / 0.133);
+    background: rgb(255 255 255 / 0.078);
+    color: rgb(255 255 255 / 0.33);
+  }
+
   @media (max-width: 699px) {
     .corner {
       top: 18px;
@@ -906,7 +933,29 @@
     }
 
     .step {
-      padding: 0 16px env(safe-area-inset-bottom);
+      grid-template-rows: minmax(0, 1fr) auto;
+      padding: 0 16px calc(24px + env(safe-area-inset-bottom));
+    }
+
+    /* A phone has no room for the dots and two keys on one line, least of all in German. The dots get a
+       line of their own, and the keys are as wide as the screen, the main one on top. */
+    footer {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 14px;
+      padding-top: 12px;
+    }
+
+    .dots {
+      justify-content: center;
+    }
+
+    .keys {
+      flex-direction: column-reverse;
+    }
+
+    .keys .go {
+      height: 44px;
     }
 
     .body {

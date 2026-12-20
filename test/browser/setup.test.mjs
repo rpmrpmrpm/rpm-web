@@ -42,6 +42,56 @@ async function open({ files, viewport = { width: 1440, height: 900 } } = {}) {
 
 const next = (page) => page.click('.setup footer .keys button:last-child');
 
+test('the setup keys stand clear of the bottom edge, and Next is a solid accent apart from Skip', async () => {
+  for (const [viewport, gap] of [[{ width: 1280, height: 800 }, 40], [{ width: 390, height: 844 }, 24]]) {
+    const { page, close } = await open({ files: [], viewport });
+    await page.waitForSelector('.setup .hello');
+    await page.click('.setup .hello button:has-text("Continue")');
+    await page.waitForSelector('.setup h1:has-text("Country and language")');
+    const go = await page.$eval('.setup footer .keys button:last-child', (key) => ({
+      under: innerHeight - key.getBoundingClientRect().bottom,
+      face: getComputedStyle(key).backgroundColor,
+    }));
+    assert.equal(go.under, gap, `the key ends ${gap}px over the bottom edge at ${viewport.width}px`);
+    assert.equal(go.face, 'rgb(4, 200, 255)');
+
+    await next(page);
+    await page.waitForSelector('.setup h1:has-text("Import your music")');
+    const skip = await page.$eval('.setup footer .keys button:first-child', (key) => getComputedStyle(key).backgroundColor);
+    assert.notEqual(skip, 'rgb(4, 200, 255)');
+    await close();
+  }
+});
+
+test('on a narrow phone, in German, Skip and Import both stay on the screen, Import on top', async () => {
+  const { page, close } = await open({ files: [], viewport: { width: 320, height: 640 } });
+  await page.evaluate(() => localStorage.setItem('rpm-language', 'de'));
+  await page.reload();
+  await page.waitForSelector('.setup .hello');
+  await page.click('.setup .hello button.go');
+  await page.waitForSelector('#setup-country');
+  await next(page);
+  await page.click('.setup .tile >> nth=-1');
+  await page.waitForSelector('.setup .chosen', { timeout: 20000 });
+  // The step before fades out with its own keys, so wait until only this step's are left.
+  await page.waitForFunction(() => document.querySelectorAll('.setup footer .keys button').length === 2);
+
+  const keys = await page.$$eval('.setup footer .keys button', (buttons) =>
+    buttons.map((button) => {
+      const box = button.getBoundingClientRect();
+      return { text: button.textContent.trim(), left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+    }),
+  );
+  assert.equal(keys.length, 2);
+  for (const key of keys) {
+    assert.ok(key.left >= 16 && key.right <= 320 - 16, `${key.text} runs from ${key.left} to ${key.right}`);
+    assert.ok(key.bottom <= 640, `${key.text} ends at ${key.bottom}`);
+  }
+  const [skip, importKey] = keys;
+  assert.ok(importKey.bottom <= skip.top, 'Import is over Skip');
+  await close();
+});
+
 test('an empty library opens on the setup, which ends at the Import pane with what was chosen', async () => {
   const { page, problems, close } = await open({ files: [] });
   await page.waitForSelector('.setup .hello');
