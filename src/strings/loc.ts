@@ -72,3 +72,13 @@ export function text(key: string, ...values: (string | number)[]): string {
   const found = table[key] ?? key;
   return found.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)] ?? ''));
 }
+
+// The text for a key, cut at its placeholders, for a line that puts a link or bold words where a
+// placeholder is. Each part is a run of text, or the number of the placeholder at that place.
+export function textParts(key: string): (string | number)[] {
+  const found = table[key] ?? key;
+  return found
+    .split(/\{(\d+)\}/)
+    .map((part, index) => (index % 2 === 1 ? Number(part) : part))
+    .filter((part) => part !== '');
+}

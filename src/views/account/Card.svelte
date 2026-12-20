@@ -57,6 +57,45 @@
     padding: 20px 24px 24px;
   }
 
+  /* The account cards have controls of touch size on every device. A field has 16px text on a touch
+     screen, because Safari on iPhone zooms the page into a field with smaller text. */
+  .body :global(.field) {
+    height: var(--control-height);
+    padding: 0 12px;
+    border-radius: 6px;
+    font-size: 15px;
+  }
+
+  .body :global(.glass-button) {
+    height: var(--control-height);
+    font-size: 14px;
+  }
+
+  @media (pointer: coarse) {
+    .body :global(.field) {
+      font-size: 16px;
+    }
+  }
+
+  /* A label over its field. The head holds the label and, for the password, a link at the other end. */
+  .body :global(.entry) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .body :global(.entry-head) {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+  }
+
+  .body :global(.entry label) {
+    color: var(--text-soft);
+    font-size: 13px;
+  }
+
   @media (max-width: 420px) {
     .stage {
       place-items: stretch;

@@ -42,13 +42,13 @@ async function open(path, { signedIn = false, tester = false, viewport = { width
   return { page, account };
 }
 
+// The code sends itself at its sixth digit, so nothing is clicked after it.
 async function signUp(page) {
   await page.fill('input[autocomplete=name]', 'New Person');
   await page.fill('input[type=email]', 'a@b.c');
-  await page.fill('input[type=password]', 'a good long password');
+  await page.fill('input[type=password]', 'A good long password 1');
   await page.click('button[type=submit]');
   await page.fill('input[autocomplete=one-time-code]', '123456');
-  await page.click('button[type=submit]');
 }
 
 test('a new person goes from sign-up to an empty library, with no code to type', async () => {
@@ -77,7 +77,7 @@ test('Create account takes the email and password typed on the sign-in card, and
   assert.equal(await page.inputValue('input[type=password]'), 'Typed1234');
 
   await page.fill('input[type=email]', 'other@b.c');
-  await page.click('.foot button:has-text("Sign in")');
+  await page.click('.have button:has-text("Sign in")');
   await page.waitForSelector('input[autocomplete=current-password]');
   assert.equal(await page.inputValue('input[type=email]'), 'other@b.c');
   assert.equal(await page.inputValue('input[type=password]'), 'Typed1234');
@@ -100,8 +100,87 @@ test('the sign-in and sign-up fields carry what autofill and password managers r
   assert.deepEqual(await fields(), [
     ['full-name', 'full-name', 'name', null],
     ['sign-up-email', 'sign-up-email', 'username', null],
-    ['new-password', 'new-password', 'new-password', 'minlength: 8; required: lower; required: upper; required: digit;'],
+    ['new-password', 'new-password', 'new-password', 'minlength: 8; required: upper; required: lower; required: digit;'],
   ]);
+  await page.close();
+});
+
+test('the sign-up card has Apple and Google, labels, and a line that links the terms', async () => {
+  const { page } = await open('/');
+
+  await page.click('button:has-text("Create account")');
+  await page.waitForSelector('form#sign-up');
+  assert.ok(await page.$('button:has-text("Apple")'));
+  assert.ok(await page.$('button:has-text("Google")'));
+  assert.deepEqual(await page.$$eval('form#sign-up label', (labels) => labels.map((label) => [label.textContent, label.htmlFor])), [
+    ['Name', 'full-name'],
+    ['Email', 'sign-up-email'],
+    ['Password', 'new-password'],
+  ]);
+  const agree = await page.$eval('.agree', (line) => line.textContent.replace(/\s+/g, ' ').trim());
+  assert.equal(agree, 'By creating an account, you agree to the Terms of Use and the Privacy policy.');
+  assert.deepEqual(await page.$$eval('.agree a', (links) => links.map((link) => link.textContent)), ['Terms of Use', 'Privacy policy']);
+  await page.close();
+});
+
+test('the password checklist ticks as the password is typed, and a password that misses a rule is not sent', async () => {
+  const { page, account } = await open('/');
+  const ticked = () => page.$$eval('.rules li.met', (rules) => rules.map((rule) => rule.firstChild.nextSibling.textContent.trim()));
+
+  await page.click('button:has-text("Create account")');
+  await page.waitForSelector('form#sign-up');
+  assert.deepEqual(await ticked(), []);
+  await page.fill('#new-password', 'vinyl123');
+  assert.deepEqual(await ticked(), ['8 or more characters', 'A lowercase letter', 'A number']);
+
+  await page.fill('#full-name', 'New Person');
+  await page.fill('#sign-up-email', 'a@b.c');
+  await page.click('button[type=submit]');
+  await page.waitForSelector('text=That password is too easy to guess');
+  assert.ok(!account.sent.includes('auth/register'));
+
+  await page.fill('#new-password', 'Vinyl123');
+  assert.equal((await ticked()).length, 4);
+  await page.close();
+});
+
+test('Show puts the password in plain text, and Hide puts it back', async () => {
+  const { page } = await open('/');
+
+  await page.fill('#current-password', 'Typed1234');
+  await page.click('button:has-text("Show")');
+  assert.equal(await page.getAttribute('#current-password', 'type'), 'text');
+  assert.equal(await page.getAttribute('button.show', 'aria-label'), 'Hide password');
+  await page.click('button:has-text("Hide")');
+  assert.equal(await page.getAttribute('#current-password', 'type'), 'password');
+  assert.equal(await page.inputValue('#current-password'), 'Typed1234');
+  await page.close();
+});
+
+test('the code card names the address, and Change email goes back with everything typed kept', async () => {
+  const { page, account } = await open('/');
+
+  await page.click('button:has-text("Create account")');
+  await page.fill('#full-name', 'New Person');
+  await page.fill('#sign-up-email', 'a@b.c');
+  await page.fill('#new-password', 'Vinyl1234');
+  await page.click('button[type=submit]');
+  await page.waitForSelector('text=Check your email');
+  assert.equal(await page.textContent('#sign-up-code strong'), 'a@b.c');
+
+  await page.click('button:has-text("Change email")');
+  await page.waitForSelector('form#sign-up');
+  assert.equal(await page.inputValue('#full-name'), 'New Person');
+  assert.equal(await page.inputValue('#new-password'), 'Vinyl1234');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'sign-up-email');
+
+  await page.fill('#sign-up-email', 'right@b.c');
+  await page.click('button[type=submit]');
+  await page.waitForSelector('text=Check your email');
+  // A pasted code with a space in it is whole at its sixth digit, and is sent without a click.
+  await page.fill('#code', '123 456');
+  await page.waitForSelector('.rail');
+  assert.ok(account.sent.includes('auth/confirm'));
   await page.close();
 });
 
