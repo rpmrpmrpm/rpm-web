@@ -9,6 +9,9 @@
   session.onChange(() => (current = session.state));
 
   let signingUp = $state(false);
+  // Both cards share the email and password, so moving between them keeps what was typed.
+  let email = $state('');
+  let password = $state('');
 </script>
 
 {#if current === 'signed-in'}
@@ -19,9 +22,9 @@
     <button class="glass-button" onclick={() => session.restore()}>{text('Rpm_Library_Retry')}</button>
   </main>
 {:else if current === 'signed-out' && signingUp}
-  <SignUp onBack={() => (signingUp = false)} />
+  <SignUp bind:email bind:password onBack={() => (signingUp = false)} />
 {:else if current === 'signed-out'}
-  <SignIn onSignUp={() => (signingUp = true)} />
+  <SignIn bind:email bind:password onSignUp={() => (signingUp = true)} />
 {/if}
 
 <style>

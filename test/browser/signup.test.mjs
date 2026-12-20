@@ -66,6 +66,45 @@ test('a new person goes from sign-up to an empty library, with no code to type',
   await page.close();
 });
 
+test('Create account takes the email and password typed on the sign-in card, and Sign in takes them back', async () => {
+  const { page } = await open('/');
+
+  await page.fill('input[type=email]', 'a@b.c');
+  await page.fill('input[type=password]', 'Typed1234');
+  await page.click('button:has-text("Create account")');
+  await page.waitForSelector('input[autocomplete=name]');
+  assert.equal(await page.inputValue('input[type=email]'), 'a@b.c');
+  assert.equal(await page.inputValue('input[type=password]'), 'Typed1234');
+
+  await page.fill('input[type=email]', 'other@b.c');
+  await page.click('.foot button:has-text("Sign in")');
+  await page.waitForSelector('input[autocomplete=current-password]');
+  assert.equal(await page.inputValue('input[type=email]'), 'other@b.c');
+  assert.equal(await page.inputValue('input[type=password]'), 'Typed1234');
+  await page.close();
+});
+
+test('the sign-in and sign-up fields carry what autofill and password managers read', async () => {
+  const { page } = await open('/');
+  const fields = () =>
+    page.$$eval('form input', (inputs) => inputs.map((input) => [input.id, input.name, input.autocomplete, input.getAttribute('passwordrules')]));
+
+  await page.waitForSelector('form#sign-in');
+  assert.deepEqual(await fields(), [
+    ['email', 'email', 'username', null],
+    ['current-password', 'current-password', 'current-password', null],
+  ]);
+
+  await page.click('button:has-text("Create account")');
+  await page.waitForSelector('form#sign-up');
+  assert.deepEqual(await fields(), [
+    ['full-name', 'full-name', 'name', null],
+    ['sign-up-email', 'sign-up-email', 'username', null],
+    ['new-password', 'new-password', 'new-password', 'minlength: 8; required: lower; required: upper; required: digit;'],
+  ]);
+  await page.close();
+});
+
 test('the same, at phone width', async () => {
   const { page } = await open('/', { viewport: { width: 390, height: 844 } });
 
@@ -89,7 +128,7 @@ test('on a computer the deck menu leads to the account and to feedback, and feed
   const sent = [];
   await page.route(`http://localhost:${port}/api/errors/feedback`, async (route) => {
     sent.push(route.request().postDataJSON());
-    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ticketId: 'ticket-1', number: 1 }) });
   });
 
   await page.waitForSelector('.rail');
@@ -109,7 +148,8 @@ test('on a computer the deck menu leads to the account and to feedback, and feed
 
   await page.fill('textarea', 'The queue forgets its place.');
   await page.click('[role=dialog] button[type=submit]');
-  await page.waitForSelector('text=Your feedback was sent');
+  // The account has an email address, so the answer is promised by mail.
+  await page.waitForSelector("text=We'll answer by email");
   assert.equal(sent[0].message, 'The queue forgets its place.');
   assert.equal(sent[0].head, 'web');
   assert.equal(sent[0].replyTo, 'a@b.c');

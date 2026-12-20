@@ -3,10 +3,12 @@
   import { text } from '../../strings/loc';
   import Card from './Card.svelte';
 
-  let { onSignUp }: { onSignUp: () => void } = $props();
+  let {
+    email = $bindable(),
+    password = $bindable(),
+    onSignUp,
+  }: { email: string; password: string; onSignUp: () => void } = $props();
 
-  let email = $state('');
-  let password = $state('');
   let error = $state('');
   let busy = $state(false);
 
@@ -52,9 +54,18 @@
 
   <div class="or"><span>{text('Login_Or')}</span></div>
 
-  <form onsubmit={signIn}>
-    <input class="field" type="email" autocomplete="username" placeholder={text('Login_Email')} bind:value={email} />
-    <input class="field" type="password" autocomplete="current-password" placeholder={text('Login_Password')} bind:value={password} />
+  <!-- The ids and names differ from those on the sign-up card, so password managers can tell the two apart. -->
+  <form id="sign-in" onsubmit={signIn}>
+    <input id="email" name="email" class="field" type="email" autocomplete="username" placeholder={text('Login_Email')} bind:value={email} />
+    <input
+      id="current-password"
+      name="current-password"
+      class="field"
+      type="password"
+      autocomplete="current-password"
+      placeholder={text('Login_Password')}
+      bind:value={password}
+    />
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <button class="glass-button primary" type="submit" disabled={busy}>{text('Login_SignIn')}</button>
   </form>
