@@ -16,7 +16,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#endif
 
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -469,6 +471,7 @@ done:
 
 // --- Reading a track ---------------------------------------------------------------------------
 
+#ifdef __EMSCRIPTEN__
 EM_JS(int, source_read, (int source, unsigned char *buffer, int size), {
     return Module.rmSources.read(source, HEAPU8.subarray(buffer, buffer + size));
 });
@@ -479,6 +482,7 @@ EM_JS(double, source_seek, (int source, double offset, int whence), {
 
 // AVSEEK_SIZE asks for the length of the source, and the JavaScript side reads whence 3 as that.
 #define SOURCE_SIZE 3
+#endif
 
 #define IO_BUFFER 65536
 
@@ -501,6 +505,7 @@ struct RmDecoder {
     int trims_by_duration;
 };
 
+#ifdef __EMSCRIPTEN__
 static int read_source(void *opaque, uint8_t *buffer, int size)
 {
     int got = source_read((int)(intptr_t)opaque, buffer, size);
@@ -514,6 +519,7 @@ static int64_t seek_source(void *opaque, int64_t offset, int whence)
     if (whence & AVSEEK_SIZE) return (int64_t)source_seek(source, 0, SOURCE_SIZE);
     return (int64_t)source_seek(source, (double)offset, whence & ~AVSEEK_FORCE);
 }
+#endif
 
 void rm_close(RmDecoder *d)
 {
@@ -530,28 +536,10 @@ void rm_close(RmDecoder *d)
     av_free(d);
 }
 
-RmDecoder *rm_open(int source, const char *name, int sample_rate)
+// The part of opening that does not depend on where the bytes come from. d has its format context set
+// up; name is the file name or path FFmpeg opens. Frees d and returns NULL on failure.
+static RmDecoder *finish_open(RmDecoder *d, const char *name)
 {
-    clear_error();
-    av_log_set_callback(log_to_last_error);
-
-    RmDecoder *d = av_mallocz(sizeof(*d));
-    if (!d) return NULL;
-    d->source = source;
-    d->sample_rate = sample_rate;
-    d->seek_target = -1;
-
-    unsigned char *buffer = av_malloc(IO_BUFFER);
-    d->pkt = av_packet_alloc();
-    d->frame = av_frame_alloc();
-    d->format = avformat_alloc_context();
-    if (!buffer || !d->pkt || !d->frame || !d->format) goto fail;
-
-    d->io = avio_alloc_context(buffer, IO_BUFFER, 0, (void *)(intptr_t)source, read_source, NULL, seek_source);
-    if (!d->io) goto fail;
-    d->format->pb = d->io;
-    d->format->flags |= AVFMT_FLAG_CUSTOM_IO;
-
     if (avformat_open_input(&d->format, name, NULL, NULL) < 0) goto fail;
     if (avformat_find_stream_info(d->format, NULL) < 0) goto fail;
 
@@ -577,6 +565,51 @@ fail:
     rm_close(d);
     return NULL;
 }
+
+// A decoder with its packet, frame and format context, and nothing opened yet.
+static RmDecoder *new_decoder(int sample_rate)
+{
+    RmDecoder *d = av_mallocz(sizeof(*d));
+    if (!d) return NULL;
+    d->sample_rate = sample_rate;
+    d->seek_target = -1;
+    d->pkt = av_packet_alloc();
+    d->frame = av_frame_alloc();
+    d->format = avformat_alloc_context();
+    if (!d->pkt || !d->frame || !d->format) {
+        rm_close(d);
+        return NULL;
+    }
+    return d;
+}
+
+#ifdef __EMSCRIPTEN__
+RmDecoder *rm_open(int source, const char *name, int sample_rate)
+{
+    clear_error();
+    av_log_set_callback(log_to_last_error);
+
+    RmDecoder *d = new_decoder(sample_rate);
+    if (!d) return NULL;
+    d->source = source;
+
+    unsigned char *buffer = av_malloc(IO_BUFFER);
+    if (!buffer) goto fail;
+    d->io = avio_alloc_context(buffer, IO_BUFFER, 0, (void *)(intptr_t)source, read_source, NULL, seek_source);
+    if (!d->io) {
+        av_free(buffer);
+        goto fail;
+    }
+    d->format->pb = d->io;
+    d->format->flags |= AVFMT_FLAG_CUSTOM_IO;
+    return finish_open(d, name);
+
+fail:
+    if (!last_error[0]) add_error("The file could not be opened");
+    rm_close(d);
+    return NULL;
+}
+#endif
 
 double rm_duration(const RmDecoder *d)
 {

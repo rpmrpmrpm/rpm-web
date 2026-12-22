@@ -18,13 +18,15 @@ const char *rpm_last_error(void);
 // Sets what rpm_last_error() says.
 void rpm_set_error(const char *text);
 
-// Reading a track. The bytes come from the page through Module.rmSources, which holds the sources by
-// number: a File, or a presigned URL read by range.
+// Reading a track.
 typedef struct RmDecoder RmDecoder;
 
-// Opens a source. name is its file name, a hint for the format. Returns NULL with the words in
-// rpm_last_error().
+#ifdef __EMSCRIPTEN__
+// Opens a source. The bytes come from the page through Module.rmSources, which holds the sources by
+// number: a File, or a presigned URL read by range. name is its file name, a hint for the format.
+// Returns NULL with the words in rpm_last_error().
 RmDecoder *rm_open(int source, const char *name, int sample_rate);
+#endif
 
 // The length of the track in seconds, or 0 when the file does not say.
 double rm_duration(const RmDecoder *decoder);
