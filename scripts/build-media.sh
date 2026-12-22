@@ -84,17 +84,9 @@ PREFIX="$BUILD/prefix"
 TREE="$BUILD/ffmpeg-$FFMPEG_VERSION"
 [ "$CLEAN" = 1 ] && rm -rf "$BUILD"
 
-# The containers the store holds, by the muxer ffmpeg chooses for each extension. The decoders cover
-# what those containers carry. The two encoders are for the 128 rendition (AAC) and for playback
-# output (FLAC).
-DEMUXERS=aac,ac3,aiff,asf,eac3,flac,mov,mp3,ogg,wav,wv
-MUXERS=adts,aiff,asf,flac,ipod,mp3,mp4,oga,ogg,opus,wav,wv
-DECODERS=aac,aac_fixed,aac_latm,ac3,ac3_fixed,adpcm_ima_wav,adpcm_ms,alac,eac3,flac,mp1,mp1float,mp2,mp2float,mp3,mp3float
-DECODERS=$DECODERS,opus,pcm_alaw,pcm_f32be,pcm_f32le,pcm_f64be,pcm_f64le,pcm_mulaw,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le
-DECODERS=$DECODERS,pcm_s32be,pcm_s32le,pcm_s8,pcm_u8,vorbis,wavpack,wmalossless,wmapro,wmav1,wmav2
-ENCODERS=aac,flac
-PARSERS=aac,aac_latm,ac3,flac,mpegaudio,opus,vorbis
-BSFS=aac_adtstoasc
+# The demuxers, muxers, decoders, encoders, parsers and bitstream filters, shared with the phone builds.
+# shellcheck source=../native/ffmpeg-components.txt
+source "$REPO_ROOT/native/ffmpeg-components.txt"
 
 if [ ! -f "$PREFIX/lib/libavformat.a" ]; then
   mkdir -p "$BUILD"
