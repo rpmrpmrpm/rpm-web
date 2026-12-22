@@ -4,6 +4,7 @@
 
 import { ADVISORY_EXPLICIT, splitExplicitMark } from './explicit-mark';
 import { LoudnessMeter, MEASURE_RATE } from './loudness';
+import { rpmIdOf } from './rpm-id';
 import { parseBlob } from 'music-metadata';
 
 // @ts-expect-error chain.js is plain JavaScript, shared with the tests that run in Node.
@@ -38,20 +39,6 @@ media.rmSources = {
 };
 
 const lastError = (): string => media.UTF8ToString(media._rpm_last_error());
-
-// The id in the file's own tags, in whichever tag format the file has.
-function rpmIdOf(native: Record<string, { id: string; value: unknown }[]>): string | null {
-  for (const tags of Object.values(native)) {
-    for (const tag of tags) {
-      if (/(^|:)RPM_ID$/i.test(tag.id) || tag.id === '----:com.rpm.id:id') {
-        const value = Array.isArray(tag.value) ? tag.value[0] : tag.value;
-        const text = typeof value === 'string' ? value : (value as { text?: string })?.text;
-        if (text) return text;
-      }
-    }
-  }
-  return null;
-}
 
 const first = (values: (string | undefined)[] | undefined) => values?.[0] ?? null;
 
