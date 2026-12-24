@@ -194,6 +194,8 @@ test('the cloud page lists linked storage, and the folders open over Settings', 
   await page.click(`${treeRow('Music')} label.tick`);
   assert.deepEqual(await ticks(), ['Music:false', 'Archive:false']);
   await page.waitForSelector(`${picker} .selected >> text=Select the folders you want to import above.`);
+  // With the saved folder deselected, Save stays on: nothing selected is how all of an account's tracks are removed.
+  assert.equal(await page.isEnabled(`${picker} button:has-text("Save")`), true);
   await page.click(`${treeRow('Archive')} label.tick`);
 
   // A folder opens one level, with its folders under it.
@@ -214,6 +216,62 @@ test('the cloud page lists linked storage, and the folders open over Settings', 
   assert.deepEqual(problems, []);
   await close();
 });
+
+// A new link has no folders. The card says that nothing is added, and the picker's Save waits for a ticked folder,
+// because saving nothing would add no music. Checked at desktop size and at phone size.
+for (const [size, viewport] of [
+  ['desktop', { width: 1440, height: 900 }],
+  ['phone', { width: 390, height: 844 }],
+]) {
+  test(`a linked account with no folders says so, and Save waits for a folder (${size})`, async () => {
+    const { page, problems, close } = await open({ viewport });
+    const dropbox = { provider: 'dropbox', state: 'linked', accountName: 'Ann', folders: [], excluded: [], trackCount: 0, scanning: false };
+    let saved = null;
+    await linkedRoutes(page, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sources: [dropbox], access: 'allowed' }) }));
+    await page.route(`${site}/api/cloud/linked/dropbox/folders`, (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      saved = route.request().postDataJSON();
+      return route.fulfill({ status: 202, body: '' });
+    });
+
+    if (size === 'phone') {
+      await page.click('.tabs button:has-text("Account")');
+      await page.click('[role=tab]:has-text("Cloud")');
+    } else {
+      await settings(page, 'Cloud');
+    }
+    await page.waitForSelector('text=Linked as Ann');
+    const row = await page.$eval('.accounts li', (item) => item.textContent.replace(/\s+/g, ' ').trim());
+    assert.match(row, /Dropbox.*Linked as Ann.*0 tracks.*No folders selected, so rpm adds no music from Dropbox\..*Folders.*Unlink/);
+    assert.equal(await page.$eval('.accounts li .mark', (mark) => mark.classList.contains('warning')), true);
+
+    await page.click('.accounts li >> nth=0 >> button:has-text("Folders")');
+    const picker = '[role=dialog][aria-label="Dropbox"]';
+    const save = `${picker} button:has-text("Save")`;
+    const music = `${picker} .tree .row:has(input[aria-label="Music"])`;
+    await page.waitForSelector(music);
+    await page.waitForSelector(`${picker} >> text=No folder selected, so rpm adds no music from here.`);
+    assert.equal(await page.isDisabled(save), true);
+
+    // Save and Cancel stay on screen, also on a phone.
+    const box = await page.$eval(save, (button) => button.getBoundingClientRect().toJSON());
+    assert.ok(box.bottom <= viewport.height && box.right <= viewport.width && box.width > 0, JSON.stringify(box));
+
+    // A ticked folder turns Save on, and with it unticked again Save is off.
+    await page.click(`${music} label.tick`);
+    await page.waitForSelector(`${save}:enabled`);
+    await page.click(`${music} label.tick`);
+    await page.waitForSelector(`${save}:disabled`);
+
+    // Ticked again and saved, the folder is sent and the picker closes.
+    await page.click(`${music} label.tick`);
+    await page.click(`${save}:enabled`);
+    await page.waitForSelector(picker, { state: 'detached' });
+    assert.deepEqual(saved?.folders, [{ id: 'id:1', path: '/Music' }]);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+}
 
 test('the folder picker selects no folder past the limit of the cloud', async () => {
   const { page, problems, close } = await open();

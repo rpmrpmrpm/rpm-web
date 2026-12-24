@@ -19,7 +19,7 @@ export const sentence = (key: string, ...args: Sentence['args']): Sentence => ({
 export const say = (said: Sentence): string => text(said.key, ...said.args.map((arg) => (typeof arg === 'object' ? say(arg) : arg)));
 
 // The mark beside a provider's name. warning: linked, and the person needs to do something (sign in
-// again), or a folder could not be read.
+// again, or select folders), or a folder could not be read.
 export type LinkedMark = 'off' | 'linked' | 'warning';
 
 // What the card shows for one provider. canRetry: the account could not be asked about, so the card offers
@@ -91,11 +91,15 @@ export function cardFor(entry: LinkedSourceEntry | null, provider: string): Link
     case 'needs-signin': {
       const signIn = entry.state === 'needs-signin';
       const count = trackCount(entry.trackCount);
+      // An account with no folders adds no music, which the count alone does not say. A scan result is about
+      // folders that were chosen, so it is not said once there are none.
       const warning = signIn
         ? sentence('Linked_SignInAgain', name)
-        : entry.lastScanResult === 'folder-gone' || entry.lastScanResult === 'folder-empty'
-          ? sentence('Linked_FolderUnreadable')
-          : null;
+        : entry.folders.length === 0
+          ? sentence('Linked_NoFolders', name)
+          : entry.lastScanResult === 'folder-gone' || entry.lastScanResult === 'folder-empty'
+            ? sentence('Linked_FolderUnreadable')
+            : null;
       return {
         ...row,
         ...nothing,

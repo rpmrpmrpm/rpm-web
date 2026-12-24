@@ -20,7 +20,8 @@
   // known (chosenFolder), not set when a read arrives.
   //
   // Save sends the whole choice, and does not wait for the reads and counts on screen. When the change removes
-  // tracks from the library, it asks first, with the number from the cloud.
+  // tracks from the library, it asks first, with the number from the cloud. With nothing ticked and no folders
+  // saved for the account, Save is off, because it would add no music (canSave).
   //
   // A read of the root or of a folder opened in the tree that fails is said once, at the top of the window,
   // with Try again, which runs every failed read again. What failed is worked out from the reads, so a read
@@ -38,7 +39,7 @@
   import { providerName } from '../../library/linked';
   import { brandOf } from '../../linked/brand';
   import { say, type Sentence } from '../../linked/card';
-  import { flatten, FolderChoice, foldersView, MAX_FOLDERS, MAX_LEFT_OUT, saveFolders, type Selection } from '../../linked/folders';
+  import { canSave, flatten, FolderChoice, foldersView, MAX_FOLDERS, MAX_LEFT_OUT, saveFolders, type Selection } from '../../linked/folders';
   import { chosenFolder, footerTotal, isInside, limiter, nameOf, rowCount, tallyOf, totalText, type Tally } from '../../linked/picker';
   import { text } from '../../strings/loc';
   import Window from '../import/Window.svelte';
@@ -99,6 +100,11 @@
   const total = $derived.by(() => {
     void changes;
     return footerTotal(choice.ticked, choice.leftOut, tallies);
+  });
+  // Save waits for a ticked folder when the account has none saved. The foot says why (Linked_ReadsNone).
+  const savable = $derived.by(() => {
+    void changes;
+    return canSave(choice.ticked, account.folders);
   });
 
   function adding<T>(set: ReadonlySet<T>, item: T): Set<T> {
@@ -388,7 +394,7 @@
       <button class="glass-button danger" onclick={() => answer(true)}><i class="icon">{icons.trash}</i>{text('Linked_Remove')}</button>
     {:else}
       <button class="glass-button" onclick={() => onClose(false)}><i class="icon">{icons.close}</i>{text('Common_Cancel')}</button>
-      <button class="glass-button primary" disabled={saving} onclick={save}><i class="icon">{icons.check}</i>{text('Linked_Save')}</button>
+      <button class="glass-button primary" disabled={saving || !savable} onclick={save}><i class="icon">{icons.check}</i>{text('Linked_Save')}</button>
     {/if}
   {/snippet}
 </Window>

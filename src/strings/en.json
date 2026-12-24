@@ -333,6 +333,7 @@
 "Linked_LoadFailed": "Linked storage could not be loaded.",
 "Linked_Loading": "Loading your linked storage",
 "Linked_NoDrive": "This account has no {0}. Link again and choose another account.",
+"Linked_NoFolders": "No folders selected, so rpm adds no music from {0}.",
 "Linked_NotLinked": "Not linked",
 "Linked_PlayMissing": "This file is no longer in {0}.",
 "Linked_PlayNeedsSignin": "Sign in to {0} again in Settings to play this track.",

@@ -162,11 +162,18 @@ export function question(ticked: readonly LinkedFolder[], removed: readonly Remo
   );
 }
 
+// Whether Save may send the choice. saved: the folders saved for the account when the picker opened. With
+// nothing ticked and nothing saved, Save would send the same empty choice and add no music, so it waits for a
+// ticked folder. With folders saved, nothing ticked is how a person removes all of them, and Save asks first
+// (see question). The same rule is in the desktop's LinkedFolderChoice.CanSave; change both.
+export const canSave = (ticked: readonly LinkedFolder[], saved: readonly LinkedFolder[]): boolean => ticked.length > 0 || saved.length > 0;
+
 export type FolderSaves = Pick<CloudClient, 'folderCount' | 'setFolders'>;
 
 // Saves the choice of folders of entry. When the change removes tracks from the library, it asks first, with
-// the number from the cloud. saved: sent. kept: the person said no. failed: a count or the save could not
-// be sent. A count that could not be read is not zero, so nothing is saved without it.
+// the number from the cloud. saved: sent. kept: the person said no, or there is nothing to save (canSave).
+// failed: a count or the save could not be sent. A count that could not be read is not zero, so nothing is
+// saved without it.
 export async function saveFolders(
   entry: LinkedSourceEntry,
   choice: FolderChoice,
@@ -175,6 +182,7 @@ export async function saveFolders(
 ): Promise<'saved' | 'kept' | 'failed'> {
   const ticked = [...choice.ticked];
   const leftOut = [...choice.leftOut];
+  if (!canSave(ticked, entry.folders)) return 'kept';
   // A few counts at a time, so the cloud does not refuse some of them.
   const asking = limiter(4);
   const count = (folder: LinkedFolder) => asking(() => cloud.folderCount(entry.provider, folder.path));

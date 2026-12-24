@@ -333,6 +333,7 @@
 "Linked_LoadFailed": "Le stockage lié n'a pas pu être chargé.",
 "Linked_Loading": "Chargement de votre stockage lié",
 "Linked_NoDrive": "Ce compte n'a pas de {0}. Liez à nouveau et choisissez un autre compte.",
+"Linked_NoFolders": "Aucun dossier sélectionné : rpm n'ajoute pas de musique depuis {0}.",
 "Linked_NotLinked": "Non lié",
 "Linked_PlayMissing": "Ce fichier n'est plus dans {0}.",
 "Linked_PlayNeedsSignin": "Reconnectez-vous à {0} dans les réglages pour écouter ce titre.",

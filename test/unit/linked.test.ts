@@ -5,7 +5,7 @@ import { CloudClient } from '../../src/api/cloud';
 import type { FinishOutcome } from '../../src/api/session';
 import { readLinked, type DriveFolder, type LinkAccess, type LinkedList, type LinkedSourceEntry } from '../../src/api/wire';
 import { cardFor, entryFor, linkFailure, PROVIDERS, replacePrompt, rowsFor, unlinkPrompt, type Sentence } from '../../src/linked/card';
-import { FolderChoice, flatten, foldersView, MAX_FOLDERS, MAX_LEFT_OUT, question, saveFolders } from '../../src/linked/folders';
+import { canSave, FolderChoice, flatten, foldersView, MAX_FOLDERS, MAX_LEFT_OUT, question, saveFolders } from '../../src/linked/folders';
 import { announce, answerReturns, readReturn, type LinkReturn } from '../../src/linked/hand-back';
 import { LinkedStorage, type LinkedServices, type Tab } from '../../src/linked/linking.svelte';
 
@@ -166,6 +166,38 @@ describe('the card', () => {
     const row = cardFor(entry({ lastScanResult: reason }), 'dropbox');
     expect(row.warning).toEqual(say('Linked_FolderUnreadable'));
     expect(row.canChooseFolders).toBe(true);
+  });
+
+  it('says that an account with no folders adds no music, and offers its folders', () => {
+    const row = cardFor(entry({ folders: [], trackCount: 0 }), 'dropbox');
+    expect(row.status).toEqual(say('Linked_LinkedAs', 'Ann'));
+    expect(row.count).toEqual(say('Linked_TrackCount', 0));
+    expect(row.warning).toEqual(say('Linked_NoFolders', 'Dropbox'));
+    expect(row.mark).toBe('warning');
+    expect([row.canChooseFolders, row.canUnlink, row.canRefresh]).toEqual([true, true, false]);
+    expect(cardFor(entry({ provider: 'onedrive', folders: [] }), 'onedrive').warning).toEqual(say('Linked_NoFolders', 'OneDrive'));
+  });
+
+  it('says no folders while the tracks of the last ones are removed, and not an old scan result', () => {
+    expect(cardFor(entry({ folders: [], scanning: true }), 'dropbox').warning).toEqual(say('Linked_NoFolders', 'Dropbox'));
+    expect(cardFor(entry({ folders: [], lastScanResult: 'folder-gone' }), 'dropbox').warning).toEqual(say('Linked_NoFolders', 'Dropbox'));
+  });
+
+  it('asks to sign in again before it says there are no folders, which wait for the sign-in', () => {
+    const row = cardFor(entry({ state: 'needs-signin', folders: [] }), 'dropbox');
+    expect(row.warning).toEqual(say('Linked_SignInAgain', 'Dropbox'));
+    expect(row.canChooseFolders).toBe(false);
+  });
+
+  it('says no folders to an account that may no longer link, which has only Unlink', () => {
+    const [row] = rowsFor([entry({ folders: [] })], 'refused');
+    expect(row?.warning).toEqual(say('Linked_NoFolders', 'Dropbox'));
+    expect(row?.canChooseFolders).toBe(false);
+  });
+
+  it('has no warning for an account with folders', () => {
+    expect(cardFor(entry(), 'dropbox').warning).toBeNull();
+    expect(cardFor(entry(), 'dropbox').mark).toBe('linked');
   });
 
   it('lists Google Drive as coming later', () => {
@@ -334,6 +366,14 @@ describe('the folders that are selected', () => {
     expect(foldersView(2, false)).toEqual({ failed: true, tree: true });
   });
 
+  it('saves nothing ticked only for an account that has folders saved', () => {
+    const music = { id: 'id:1', path: '/Music' };
+    expect(canSave([], [])).toBe(false);
+    expect(canSave([music], [])).toBe(true);
+    expect(canSave([], [music])).toBe(true);
+    expect(canSave([music], [music])).toBe(true);
+  });
+
   it('asks before removing tracks, and only then', () => {
     const music = { id: 'id:1', path: '/Music' };
     expect(question([], [], 30, 'Dropbox')).toEqual(say('Linked_RemoveAllBody', 30, 'Dropbox'));
@@ -409,6 +449,38 @@ describe('saving the folders', () => {
     expect(await saveFolders(entry(), choice, cloud, ask)).toBe('saved');
     expect(ask).toHaveBeenCalledWith(say('Linked_RemoveFolderBody', 7, '/Music/Talk'));
     expect(cloud.setFolders).toHaveBeenCalledWith('dropbox', [music, songs], [talk]);
+  });
+
+  it('sends nothing ticked for a new link: it would add no music', async () => {
+    const cloud = reads(async () => 0);
+    const ask = vi.fn(async () => true);
+
+    expect(await saveFolders(entry({ folders: [], trackCount: 0 }), new FolderChoice([], []), cloud, ask)).toBe('kept');
+    expect(ask).not.toHaveBeenCalled();
+    expect(cloud.folderCount).not.toHaveBeenCalled();
+    expect(cloud.setFolders).not.toHaveBeenCalled();
+  });
+
+  it('sends a ticked folder for a new link without asking', async () => {
+    const cloud = reads(async () => 0);
+    const choice = new FolderChoice([], []);
+    choice.select(music);
+    const ask = vi.fn(async () => true);
+
+    expect(await saveFolders(entry({ folders: [], trackCount: 0 }), choice, cloud, ask)).toBe('saved');
+    expect(ask).not.toHaveBeenCalled();
+    expect(cloud.setFolders).toHaveBeenCalledWith('dropbox', [music], []);
+  });
+
+  it('sends nothing ticked for an account with folders saved, after asking to remove all its tracks', async () => {
+    const cloud = reads(async () => 12);
+    const choice = new FolderChoice([music], []);
+    choice.deselect(music);
+    const ask = vi.fn(async () => true);
+
+    expect(await saveFolders(entry(), choice, cloud, ask)).toBe('saved');
+    expect(ask).toHaveBeenCalledWith(say('Linked_RemoveAllBody', 12, 'Dropbox'));
+    expect(cloud.setFolders).toHaveBeenCalledWith('dropbox', [], []);
   });
 
   it('saves nothing when the person does not agree', async () => {

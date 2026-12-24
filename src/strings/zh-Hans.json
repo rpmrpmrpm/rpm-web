@@ -333,6 +333,7 @@
 "Linked_LoadFailed": "无法加载关联的存储。",
 "Linked_Loading": "正在加载你关联的存储",
 "Linked_NoDrive": "此账户没有 {0}。请重新关联并选择其他账户。",
+"Linked_NoFolders": "未选择文件夹，rpm 不会从 {0} 添加音乐。",
 "Linked_NotLinked": "未关联",
 "Linked_PlayMissing": "此文件已不在 {0} 中。",
 "Linked_PlayNeedsSignin": "请在设置中重新登录 {0} 以播放此曲目。",
