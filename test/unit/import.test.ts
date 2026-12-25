@@ -6,7 +6,7 @@ import { Api } from '../../src/api/http';
 import { bestPreset, parseFilename } from '../../src/import/filename-tags';
 import { answerChallenge, buildSidecar, catalogueTags, classify, Importer, normalizeMime, type Transfers } from '../../src/import/importer';
 import type { ImportMedia } from '../../src/import/media';
-import { relativePath, sanitizeSegment } from '../../src/import/naming';
+import { listedTitle, relativePath, sanitizeSegment } from '../../src/import/naming';
 import { allImported, type ImportRow, ImportQueue } from '../../src/import/queue';
 import { releaseOf, type StoredCopy } from '../../src/library/grouping';
 
@@ -47,6 +47,21 @@ describe('filing a track', () => {
     expect(sanitizeSegment('CON')).toBe('CON_');
     expect(sanitizeSegment('   ')).toBe('Unknown');
     expect(sanitizeSegment('x'.repeat(200))).toHaveLength(120);
+  });
+});
+
+describe('the title a track is listed under', () => {
+  it('is the title tag', () => {
+    expect(listedTitle({ Title: 'Paranoid Android' }, '02 x.flac')).toBe('Paranoid Android');
+  });
+
+  it('is the file name without its extension when there is no title tag', () => {
+    expect(listedTitle({}, '09 - Winner.mp3')).toBe('09 - Winner');
+    expect(listedTitle({ Title: '  ' }, 'Mr.T.mp3')).toBe('Mr.T');
+  });
+
+  it('is not known when the file has no name either', () => {
+    expect(listedTitle({}, '.mp3')).toBeNull();
   });
 });
 
@@ -238,6 +253,19 @@ describe('the upload sequence', () => {
     const order = ['POST cloud/upload/init', 'PUT sidecar', 'PUT blob', 'POST cloud/upload/complete'];
     expect(calls.filter((call) => order.includes(call))).toEqual(order);
     expect(calls.filter((call) => call === 'PUT rendition')).toHaveLength(2);
+  });
+
+  it('lists a file without a title tag under its file name, and leaves the sidecar as the file is', async () => {
+    const { queue, rows } = queueOf('A/02 Ships.flac');
+    const run = importer(queue);
+    const spy = vi.spyOn(JSON, 'stringify');
+    await run.run(rows, 1, () => {});
+    const sidecar = spy.mock.calls.map(([value]) => value as Record<string, unknown>).find((value) => value?.Version === 5);
+    spy.mockRestore();
+    const titles = sent.filter(({ path }) => path.startsWith('cloud/upload/')).map(({ body }) => (body as { title: unknown }).title);
+    expect(titles).toEqual(['02 Ships', '02 Ships']);
+    expect(sidecar).toMatchObject({ RelativePath: 'Unknown Artist/02 Ships.flac' });
+    expect(sidecar).not.toHaveProperty('Title');
   });
 
   it('sends the date added with complete: now for a normal import', async () => {

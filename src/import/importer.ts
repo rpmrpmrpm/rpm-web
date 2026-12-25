@@ -11,7 +11,7 @@ import { releaseOf, sameReleaseCopy, type StoredCopy } from '../library/grouping
 import type { Catalogue, Imported } from './explicit-fill';
 import { askFor, askStore, byRecord, findRelease, flagsBySong, flagsFor, wants } from './explicit-fill';
 import type { ImportMedia } from './media';
-import { relativePath } from './naming';
+import { listedTitle, relativePath } from './naming';
 import type { ImportQueue, ImportRow, PictureOrigin } from './queue';
 
 const FREE_KILOBITS = 128;
@@ -375,6 +375,8 @@ export class Importer {
 
     const rpmId = this.idFor(row);
     const path = relativePath(row.tags, row.file.name, row.extension);
+    // For the listing only. The sidecar and the fingerprint report keep what the file's tags say.
+    const title = listedTitle(row.tags, row.file.name);
     const cover = await this.coverOf(row);
     const sidecar = buildSidecar(row, rpmId, path, row.hasArt || row.cover ? cover : null);
 
@@ -385,7 +387,7 @@ export class Importer {
       canonicalSize: bytes.length,
       originalSize: row.file.size,
       extension: row.extension,
-      title: row.tags.Title ?? null,
+      title,
       artist: row.tags.Artist ?? null,
       album: row.tags.Album ?? null,
       relativePath: path,
@@ -405,7 +407,7 @@ export class Importer {
       rpmId,
       sha256,
       relativePath: path,
-      title: row.tags.Title ?? null,
+      title,
       artist: row.tags.Artist ?? null,
       album: row.tags.Album ?? null,
       tags: catalogueTags(row),

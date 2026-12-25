@@ -76,11 +76,19 @@ function renderSegment(segment: string, facts: NamingFacts, artist: string, albu
   return numberToken(numberToken(rendered, 'track', facts.TrackNumber ?? 0), 'disc', facts.DiscNumber ?? 0);
 }
 
+const withoutExtension = (fileName: string): string => fileName.replace(/\.[^.]*$/, '');
+
+// The title a track is listed under in the store: its title tag, or its file name when it has none. Without it
+// the phone apps draw a row with no name. Null when the file has no name either.
+export function listedTitle(facts: NamingFacts, fileName: string): string | null {
+  return (facts.Title?.trim() ? facts.Title : withoutExtension(fileName).trim()) || null;
+}
+
 export function relativePath(facts: NamingFacts, fileName: string, extension: string, pattern = DEFAULT_PATTERN): string {
   const artist = facts.Artist || UNKNOWN_ARTIST;
   const albumArtist = facts.AlbumArtist || artist;
   const album = facts.Album ?? '';
-  const title = facts.Title || fileName.replace(/\.[^.]*$/, '');
+  const title = facts.Title || withoutExtension(fileName);
   const work = facts.Work ?? '';
 
   const segments = pattern.split('/');
