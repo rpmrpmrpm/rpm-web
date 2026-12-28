@@ -15,9 +15,6 @@ import { listedTitle, relativePath } from './naming';
 import type { ImportQueue, ImportRow, PictureOrigin } from './queue';
 
 const FREE_KILOBITS = 128;
-const HEAD_KILOBITS = 96;
-const HEAD_SECONDS = 3;
-const HEAD_RATE = -1;
 const MAX_COVER_BYTES = 12 * 1024 * 1024;
 const TRIES = 3;
 // Reports per request to the fingerprint database, as the desktop sends them: small enough to answer inside the
@@ -264,19 +261,14 @@ export class Importer {
     }
   }
 
-  private async sendRendition(rpmId: string, rate: number, bytes: Uint8Array) {
-    const slot = await this.api.json(`cloud/rendition/${rpmId}/upload?rate=${rate}`, (raw) => raw as { url: string });
-    await this.transfers.put(slot.url, bytes, { contentType: 'audio/mp4' });
-    await this.api.call(`cloud/rendition/${rpmId}?rate=${rate}`, { method: 'POST' });
-  }
-
-  // The head clip and the 128 rung. The uploader makes these because it is not billed by the second. A
-  // failure undoes nothing: the track is in the cloud, and the server's want list covers it.
-  private async makeRenditions(row: ImportRow, rpmId: string) {
+  // The 128 rung. The uploader makes it because it is not billed by the second. A failure undoes nothing:
+  // the track is in the cloud, and the server encodes a stream while it sends it when no rendition is stored.
+  private async makeRendition(row: ImportRow, rpmId: string) {
     try {
-      const { head, rendition } = await this.media.renditions(row.file, FREE_KILOBITS, HEAD_KILOBITS, HEAD_SECONDS);
-      await this.sendRendition(rpmId, HEAD_RATE, head);
-      await this.sendRendition(rpmId, FREE_KILOBITS, rendition);
+      const rendition = await this.media.rendition(row.file, FREE_KILOBITS);
+      const slot = await this.api.json(`cloud/rendition/${rpmId}/upload?rate=${FREE_KILOBITS}`, (raw) => raw as { url: string });
+      await this.transfers.put(slot.url, rendition, { contentType: 'audio/mp4' });
+      await this.api.call(`cloud/rendition/${rpmId}?rate=${FREE_KILOBITS}`, { method: 'POST' });
     } catch {
       // Best effort.
     }
@@ -418,7 +410,7 @@ export class Importer {
     this.note(row, 'done');
     await this.uploadCover(row, cover);
     await this.uploadDisc(row);
-    await this.makeRenditions(row, rpmId);
+    await this.makeRendition(row, rpmId);
     await this.measureLoudness(row, rpmId);
     await this.reportFingerprint(row);
     return rpmId;

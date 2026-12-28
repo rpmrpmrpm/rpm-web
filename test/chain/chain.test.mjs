@@ -223,19 +223,19 @@ test('a rendition keeps the exact length of the track', () => {
   assert.equal(decodeStream(concat(parts), 'rendition.mp4').length / 2, LENGTHS[0]);
 });
 
-test('a head clip is the first three seconds', () => {
-  const file = encode(original.subarray(0, LENGTHS[0] * 2), 'head.flac', ['-c:a', 'flac']);
+test('an encode with a length stops there', () => {
+  const file = encode(original.subarray(0, LENGTHS[0] * 2), 'short.flac', ['-c:a', 'flac']);
   let place = 0;
   media.rmSources = { read: (id, view) => { const part = file.subarray(place, place + view.length); view.set(part); place += part.length; return part.length; }, seek: (id, offset, whence) => { if (whence === 3) return file.length; place = whence === 0 ? offset : whence === 1 ? place + offset : file.length + offset; return place; } };
-  const name = media.stringToNewUTF8('head.flac');
+  const name = media.stringToNewUTF8('short.flac');
   const decoder = media._rm_open(1, name, STREAM_RATE);
   media._free(name);
-  const out = media.stringToNewUTF8('/tmp/head.m4a');
+  const out = media.stringToNewUTF8('/tmp/short.m4a');
   assert.equal(media._rm_encode(decoder, out, 96, 3), 0);
   media._rm_close(decoder);
   media._free(out);
-  const bytes = media.FS.readFile('/tmp/head.m4a');
-  media.FS.unlink('/tmp/head.m4a');
+  const bytes = media.FS.readFile('/tmp/short.m4a');
+  media.FS.unlink('/tmp/short.m4a');
   assert.ok(bytes.length < 60_000, `the clip is ${bytes.length} bytes`);
 });
 

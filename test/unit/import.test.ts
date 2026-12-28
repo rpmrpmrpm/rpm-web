@@ -211,7 +211,7 @@ describe('the upload sequence', () => {
     tags: async () => ({ tags: {}, hasArt: false }),
     art: async () => null,
     canonical: async () => ({ bytes: new Uint8Array([1, 2, 3]), sha256: 'a'.repeat(64) }),
-    renditions: async () => ({ head: new Uint8Array(1), rendition: new Uint8Array(2) }),
+    rendition: async () => new Uint8Array(2),
     loudness: async () => ({ lufs: -14.5, truePeak: 0.9 }),
     fingerprint: async () => ({ text: 'print', raw: [1], seconds: 1 }),
     clip: async () => new Uint8Array(1),
@@ -252,7 +252,7 @@ describe('the upload sequence', () => {
     expect(rows[0]!.state).toBe('done');
     const order = ['POST cloud/upload/init', 'PUT sidecar', 'PUT blob', 'POST cloud/upload/complete'];
     expect(calls.filter((call) => order.includes(call))).toEqual(order);
-    expect(calls.filter((call) => call === 'PUT rendition')).toHaveLength(2);
+    expect(calls.filter((call) => call === 'PUT rendition')).toHaveLength(1);
   });
 
   it('lists a file without a title tag under its file name, and leaves the sidecar as the file is', async () => {
@@ -447,9 +447,9 @@ describe('the upload sequence', () => {
     expect(rows[0]!.state).toBe('done');
   });
 
-  it('counts a track as imported even if its renditions fail', async () => {
+  it('counts a track as imported even if its rendition fails', async () => {
     const { queue, rows } = queueOf('A/1.flac');
-    await importer(queue, { renditions: async () => { throw new Error('encoder'); } }).run(rows, 1, () => {});
+    await importer(queue, { rendition: async () => { throw new Error('encoder'); } }).run(rows, 1, () => {});
     expect(rows[0]!.state).toBe('done');
   });
 

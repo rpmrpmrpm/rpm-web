@@ -180,7 +180,7 @@ describe('the explicit look-up after an import, for a record with no sure releas
       tags: async () => ({ tags: {}, hasArt: false }),
       art: async () => null,
       canonical: async () => ({ bytes: new Uint8Array([1, 2, 3]), sha256: 'a'.repeat(64) }),
-      renditions: async () => ({ head: new Uint8Array(1), rendition: new Uint8Array(2) }),
+      rendition: async () => new Uint8Array(2),
       loudness: async () => null,
       fingerprint: async () => ({ text: 'print', raw: [1], seconds: 1 }),
       clip: async () => new Uint8Array(1),

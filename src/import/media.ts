@@ -12,7 +12,7 @@ export interface ImportMedia {
   loudness(file: File): Promise<Loudness | null>;
   fingerprint(file: File): Promise<Fingerprint>;
   clip(file: File, kilobits: number, start: number, seconds: number): Promise<Uint8Array>;
-  renditions(file: File, kilobits: number, headKilobits: number, headSeconds: number): Promise<{ head: Uint8Array; rendition: Uint8Array }>;
+  rendition(file: File, kilobits: number): Promise<Uint8Array>;
 }
 
 export class WorkerMedia implements ImportMedia {
@@ -79,7 +79,7 @@ export class WorkerMedia implements ImportMedia {
     return this.call<{ bytes: Uint8Array; sha256: string }>({ type: 'canonical', file, extension });
   }
 
-  renditions(file: File, kilobits: number, headKilobits: number, headSeconds: number) {
-    return this.call<{ head: Uint8Array; rendition: Uint8Array }>({ type: 'renditions', file, kilobits, headKilobits, headSeconds });
+  rendition(file: File, kilobits: number) {
+    return this.call<Uint8Array>({ type: 'rendition', file, kilobits });
   }
 }

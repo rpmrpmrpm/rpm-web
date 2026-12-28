@@ -143,7 +143,7 @@ test('a real import through the workbench', { skip: !email, timeout: 300_000 }, 
     // The hash in the store is what the desktop's own ffmpeg gives for the same file.
     assert.equal(one.sha256, nativeHash(files[0]));
 
-    // The 128 copy and the head clip were made in the browser, so no live transcode is needed.
+    // The 128 copy was made in the browser, so no live transcode is needed.
     const rendition = await api(page, `cloud/stream/${one.rpmId}?rate=128`);
     assert.equal(rendition.json.live ?? false, false, 'the 128 copy is not there');
     assert.equal(rendition.json.kilobits, 128);

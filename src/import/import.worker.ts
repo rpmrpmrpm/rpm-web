@@ -1,5 +1,5 @@
 // The heavy part of an import, away from the page: reading tags, fingerprints, the canonical copy, and
-// the renditions.
+// the rendition.
 // It handles one message at a time.
 
 import { ADVISORY_EXPLICIT, splitExplicitMark } from './explicit-mark';
@@ -18,7 +18,7 @@ export type ToImportWorker =
   | { id: number; type: 'clip'; file: File; kilobits: number; start: number; seconds: number }
   | { id: number; type: 'art'; file: File }
   | { id: number; type: 'canonical'; file: File; extension: string }
-  | { id: number; type: 'renditions'; file: File; kilobits: number; headKilobits: number; headSeconds: number };
+  | { id: number; type: 'rendition'; file: File; kilobits: number };
 
 export interface ArtBytes {
   bytes: Uint8Array;
@@ -275,10 +275,9 @@ self.onmessage = async ({ data }: MessageEvent<ToImportWorker>) => {
         postMessage({ id: data.id, result: clip }, { transfer: [clip.buffer as ArrayBuffer] });
         break;
       }
-      case 'renditions': {
-        const head = encode(data.file, data.headKilobits, data.headSeconds);
+      case 'rendition': {
         const rendition = encode(data.file, data.kilobits, 0);
-        postMessage({ id: data.id, result: { head, rendition } }, { transfer: [head.buffer as ArrayBuffer, rendition.buffer as ArrayBuffer] });
+        postMessage({ id: data.id, result: rendition }, { transfer: [rendition.buffer as ArrayBuffer] });
         break;
       }
     }
