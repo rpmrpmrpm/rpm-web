@@ -73,6 +73,15 @@ async function ours(page) {
   return (await list(page)).filter((file) => file.album === album);
 }
 
+// Asks every two seconds until the answer is good, for two minutes at most. Gives the last answer.
+async function until(ask, good) {
+  for (let tries = 1; ; tries++) {
+    const answer = await ask();
+    if (good(answer) || tries >= 60) return answer;
+    await new Promise((done) => setTimeout(done, 2000));
+  }
+}
+
 // An earlier run that was stopped may have left its tracks behind.
 async function clearEarlierRuns(page) {
   const left = (await list(page)).filter((file) => file.album?.startsWith('Import Test '));
@@ -128,7 +137,7 @@ test('a real import through the workbench', { skip: !email, timeout: 300_000 }, 
   await page.click('footer button.primary');
   await page.waitForFunction(() => document.querySelectorAll('.state.done').length === 3, null, { timeout: 120_000 });
 
-  // A row says Imported once the track is in the cloud. The 128 copy and the measuring come after that.
+  // A row says Imported once the track is in the cloud. The service makes the 128 copy and measures it after that.
   await page.waitForFunction(() => !document.querySelector('footer')?.textContent.includes('Keep this page open'), null, { timeout: 120_000 });
 
   const stored = await ours(page);
@@ -143,8 +152,8 @@ test('a real import through the workbench', { skip: !email, timeout: 300_000 }, 
     // The hash in the store is what the desktop's own ffmpeg gives for the same file.
     assert.equal(one.sha256, nativeHash(files[0]));
 
-    // The 128 copy was made in the browser, so no live transcode is needed.
-    const rendition = await api(page, `cloud/stream/${one.rpmId}?rate=128`);
+    // The service makes the 128 copy a little later, and then no live transcode is needed.
+    const rendition = await until(() => api(page, `cloud/stream/${one.rpmId}?rate=128`), (answer) => !answer.json.live);
     assert.equal(rendition.json.live ?? false, false, 'the 128 copy is not there');
     assert.equal(rendition.json.kilobits, 128);
 
@@ -159,8 +168,9 @@ test('a real import through the workbench', { skip: !email, timeout: 300_000 }, 
     await page.waitForFunction(() => /TONE 2/i.test(document.querySelector('.playing')?.textContent ?? ''), null, { timeout: 20_000 });
     await page.waitForFunction(() => /0:0[1-5]/.test(document.querySelector('.seek .time')?.textContent ?? ''), null, { timeout: 20_000 });
 
-    // The track was measured, so every app can level it.
-    const measured = (await ours(page)).find((file) => file.title === 'Tone 2')?.tags?.loudnessLufs;
+    // The service measured the track, so every app can level it.
+    const loudness = async () => (await ours(page)).find((file) => file.title === 'Tone 2')?.tags?.loudnessLufs;
+    const measured = await until(loudness, (value) => value !== undefined && value !== null);
     assert.ok(measured < -5 && measured > -40, `loudness read ${measured}`);
 
     // The lock screen has the cover, at an address it can load itself.

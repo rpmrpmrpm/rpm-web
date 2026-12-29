@@ -4,8 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Api } from '../../src/api/http';
 import { bestPreset, parseFilename } from '../../src/import/filename-tags';
-import { answerChallenge, buildSidecar, catalogueTags, classify, Importer, normalizeMime, type Transfers } from '../../src/import/importer';
+import type { Transfers } from '../../src/api/transfers';
+import { answerChallenge, buildSidecar, catalogueTags, classify, Importer, normalizeMime } from '../../src/import/importer';
 import type { ImportMedia } from '../../src/import/media';
+import { UploadLine } from '../../src/import/upload-line';
 import { listedTitle, relativePath, sanitizeSegment } from '../../src/import/naming';
 import { allImported, type ImportRow, ImportQueue } from '../../src/import/queue';
 import { releaseOf, type StoredCopy } from '../../src/library/grouping';
@@ -198,7 +200,9 @@ describe('the upload sequence', () => {
   let calls: string[];
   let sent: { path: string; body: unknown }[];
   let held: Map<string, StoredCopy[]>;
-  let answers: Record<string, () => Response>;
+  let answers: Record<string, (body: never) => Response>;
+  let puts: Transfers['put'];
+  let waits: number[];
 
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -211,81 +215,81 @@ describe('the upload sequence', () => {
     tags: async () => ({ tags: {}, hasArt: false }),
     art: async () => null,
     canonical: async () => ({ bytes: new Uint8Array([1, 2, 3]), sha256: 'a'.repeat(64) }),
-    rendition: async () => new Uint8Array(2),
-    loudness: async () => ({ lufs: -14.5, truePeak: 0.9 }),
     fingerprint: async () => ({ text: 'print', raw: [1], seconds: 1 }),
     clip: async () => new Uint8Array(1),
   };
 
-  function importer(queue: ImportQueue, overrides: Partial<ImportMedia> = {}) {
+  // What the service answers for a batch: the same status for every upload in it.
+  const confirmed = (status: number) => ({ items }: { items: { rpmId: string }[] }) =>
+    json({ items: items.map(({ rpmId }) => ({ rpmId, status })), quota: { usedBytes: 3, quotaBytes: 1000, fileCount: 1 } });
+  const batches = () => sent.filter(({ path }) => path === 'cloud/upload/complete/batch').map(({ body }) => (body as { items: Record<string, unknown>[] }).items);
+
+  function importer(queue: ImportQueue, overrides: Partial<ImportMedia> = {}, lanes = 1, newId: () => string = () => 'new-id', mostPrints = Infinity) {
     const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       const path = String(url).replace('/api/', '').split('?')[0]!;
       calls.push(`${init?.method ?? 'GET'} ${path}`);
-      if (typeof init?.body === 'string') sent.push({ path, body: JSON.parse(init.body) });
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+      if (body) sent.push({ path, body });
       const key = Object.keys(answers).find((name) => path.startsWith(name));
-      return key ? answers[key]!() : json({});
+      return key ? answers[key]!(body as never) : json({});
     });
     const api = new Api('/api/', { accessToken: async () => 't' }, fetcher as unknown as typeof fetch, async () => {});
-    const transfers: Transfers = {
-      put: vi.fn(async (url) => {
-        calls.push(`PUT ${url}`);
-      }),
-    };
-    return new Importer(api, { ...media, ...overrides }, transfers, { copiesOf: (sha) => held.get(sha) ?? [] }, queue, () => 'new-id');
+    const line = new UploadLine(api, { put: (...put) => puts(...put) }, { start: lanes, most: lanes, bytes: 1e9 }, async (ms) => void waits.push(ms));
+    return new Importer(api, { ...media, ...overrides }, line, { copiesOf: (sha) => held.get(sha) ?? [] }, queue, mostPrints, newId);
   }
 
   beforeEach(() => {
     calls = [];
     sent = [];
     held = new Map();
+    waits = [];
+    puts = async (url) => void calls.push(`PUT ${url}`);
     answers = {
       'cloud/quota': () => json({ usedBytes: 0, quotaBytes: 1000, fileCount: 0 }),
       'cloud/upload/init': () => json({ status: 'upload', sidecarUrl: 'sidecar', blobUrl: 'blob', checksumSha256: 'sum' }),
-      'cloud/upload/complete': () => json({ usedBytes: 3, quotaBytes: 1000, fileCount: 1 }),
-      'cloud/rendition/new-id/upload': () => json({ url: 'rendition' }),
+      'cloud/upload/complete/batch': confirmed(200),
     };
   });
 
   it('runs in the desktop order and marks the row done at complete', async () => {
     const { queue, rows } = queueOf('A/1.flac');
-    await importer(queue).run(rows, 1, () => {});
+    await importer(queue).run(rows, () => {});
     expect(rows[0]!.state).toBe('done');
-    const order = ['POST cloud/upload/init', 'PUT sidecar', 'PUT blob', 'POST cloud/upload/complete'];
+    const order = ['POST cloud/upload/init', 'PUT sidecar', 'PUT blob', 'POST cloud/upload/complete/batch'];
     expect(calls.filter((call) => order.includes(call))).toEqual(order);
-    expect(calls.filter((call) => call === 'PUT rendition')).toHaveLength(1);
+  });
+
+  it('asks the service for the 128 copy and sends no copy and no loudness itself', async () => {
+    const { queue, rows } = queueOf('A/1.flac');
+    await importer(queue).run(rows, () => {});
+    expect(batches()).toEqual([[expect.objectContaining({ rpmId: 'new-id', wantsRendition: true })]]);
+    expect(calls.filter((call) => /rendition|catalog/.test(call))).toEqual([]);
   });
 
   it('lists a file without a title tag under its file name, and leaves the sidecar as the file is', async () => {
     const { queue, rows } = queueOf('A/02 Ships.flac');
     const run = importer(queue);
     const spy = vi.spyOn(JSON, 'stringify');
-    await run.run(rows, 1, () => {});
+    await run.run(rows, () => {});
     const sidecar = spy.mock.calls.map(([value]) => value as Record<string, unknown>).find((value) => value?.Version === 5);
     spy.mockRestore();
-    const titles = sent.filter(({ path }) => path.startsWith('cloud/upload/')).map(({ body }) => (body as { title: unknown }).title);
+    const titles = [...sent.filter(({ path }) => path === 'cloud/upload/init').map(({ body }) => (body as { title: unknown }).title), ...batches().flat().map(({ title }) => title)];
     expect(titles).toEqual(['02 Ships', '02 Ships']);
     expect(sidecar).toMatchObject({ RelativePath: 'Unknown Artist/02 Ships.flac' });
     expect(sidecar).not.toHaveProperty('Title');
   });
 
-  it('sends the date added with complete: now for a normal import', async () => {
-    const spy = vi.spyOn(JSON, 'stringify');
+  it('sends the date added with the confirmation: now for a normal import', async () => {
     const { queue, rows } = queueOf('A/1.flac');
     const before = Math.floor(Date.now() / 1000);
-    await importer(queue).run(rows, 1, () => {});
-    const sent = spy.mock.calls.map(([value]) => value as { addedAt?: number }).find((value) => value && typeof value === 'object' && 'addedAt' in value);
-    spy.mockRestore();
-    expect(sent?.addedAt).toBeGreaterThanOrEqual(before);
+    await importer(queue).run(rows, () => {});
+    expect(batches()[0]![0]!.addedAt).toBeGreaterThanOrEqual(before);
   });
 
   it('imports one row with a given date and returns the new id', async () => {
-    const spy = vi.spyOn(JSON, 'stringify');
     const { queue, rows } = queueOf('A/1.flac');
-    const id = await importer(queue).importOne(rows[0]!, 1_262_304_000);
-    const sent = spy.mock.calls.map(([value]) => value as { addedAt?: number }).find((value) => value && typeof value === 'object' && 'addedAt' in value);
-    spy.mockRestore();
-    expect(id).toEqual({ rpmId: 'new-id' });
-    expect(sent?.addedAt).toBe(1_262_304_000);
+    expect(await importer(queue).importOne(rows[0]!, 1_262_304_000)).toEqual({ rpmId: 'new-id' });
+    expect(batches()[0]![0]!.addedAt).toBe(1_262_304_000);
     expect(rows[0]!.state).toBe('done');
   });
 
@@ -318,7 +322,7 @@ describe('the upload sequence', () => {
   it('counts each row that is through, in every lane', async () => {
     const { queue, rows } = queueOf('A/1.flac', 'A/2.flac', 'A/3.flac');
     const finished = vi.fn();
-    await importer(queue).run(rows, 2, finished);
+    await importer(queue, {}, 2).run(rows, finished);
     expect(finished.mock.calls.map(([count]) => count)).toEqual([1, 2, 3]);
   });
 
@@ -326,7 +330,7 @@ describe('the upload sequence', () => {
     answers['cloud/upload/init'] = () => new Response('{}', { status: 507 });
     const { queue, rows } = queueOf('A/1.flac', 'A/2.flac');
     const finished = vi.fn();
-    expect(await importer(queue).run(rows, 1, finished)).toBe('full');
+    expect(await importer(queue).run(rows, finished)).toBe('full');
     expect(finished.mock.calls.map(([count]) => count)).toEqual([1]);
     expect(rows[1]!.state).toBe('ready');
   });
@@ -348,7 +352,7 @@ describe('the upload sequence', () => {
     queue.applyTags(rows, { Artist: 'ABBA', Album: 'Arrival' });
     const label = { bytes: new Uint8Array([1]), mime: 'image/png' };
     queue.setDisc(rows, label);
-    await importer(queue).run(rows, 1, () => {});
+    await importer(queue).run(rows, () => {});
     expect(calls).toContain('POST cloud/art/f245c4a44d16d5ca62f1abdf5da5458d');
     expect(calls.filter((call) => call === 'POST cloud/art/f245c4a44d16d5ca62f1abdf5da5458d')).toHaveLength(1);
   });
@@ -356,7 +360,7 @@ describe('the upload sequence', () => {
   it('sends nothing for a disc when none was picked', async () => {
     const { queue, rows } = queueOf('A/1.flac');
     queue.applyTags(rows, { Artist: 'ABBA', Album: 'Arrival' });
-    await importer(queue).run(rows, 1, () => {});
+    await importer(queue).run(rows, () => {});
     expect(calls).not.toContain('POST cloud/art/f245c4a44d16d5ca62f1abdf5da5458d');
   });
 
@@ -367,7 +371,7 @@ describe('the upload sequence', () => {
     const { queue, rows } = queueOf('A/1.flac');
     onArrival(queue, rows);
     queue.setDisc(rows, { bytes: new Uint8Array([1]), mime: 'image/png' });
-    await importer(queue).run(rows, 1, () => {});
+    await importer(queue).run(rows, () => {});
     expect(rows[0]!.state).toBe('known');
     expect(calls).toContain('POST cloud/art/f245c4a44d16d5ca62f1abdf5da5458d');
   });
@@ -376,7 +380,7 @@ describe('the upload sequence', () => {
     answers['cloud/art/'] = () => json({}, 500);
     const { queue, rows } = queueOf('A/1.flac');
     queue.setDisc(rows, { bytes: new Uint8Array([1]), mime: 'image/png' });
-    await importer(queue).run(rows, 1, () => {});
+    await importer(queue).run(rows, () => {});
     expect(rows[0]!.state).toBe('done');
   });
 
@@ -384,7 +388,7 @@ describe('the upload sequence', () => {
     answers['cloud/upload/init'] = () =>
       json({ status: 'challenge', sidecarUrl: 'sidecar', challengeId: 'c', nonce: 'AQ==', ranges: [{ offset: 0, length: 2 }] });
     const { queue, rows } = queueOf('A/1.flac');
-    await importer(queue).run(rows, 1, () => {});
+    await importer(queue).run(rows, () => {});
     expect(calls).toContain('POST cloud/upload/prove');
     expect(calls).not.toContain('PUT blob');
     expect(rows[0]!.state).toBe('done');
@@ -395,7 +399,7 @@ describe('the upload sequence', () => {
     answers['cloud/verify'] = () => json({ files: [{ rpmId: 'old-id', ok: true }] });
     const { queue, rows } = queueOf('A/1.flac');
     onArrival(queue, rows);
-    await importer(queue).run(rows, 1, () => {});
+    await importer(queue).run(rows, () => {});
     expect(rows[0]).toMatchObject({ state: 'known', note: 'Web_ImportAlreadyThere' });
     expect(calls).not.toContain('POST cloud/upload/init');
   });
@@ -405,7 +409,7 @@ describe('the upload sequence', () => {
     answers['cloud/verify'] = () => json({ files: [{ rpmId: 'old-id', ok: false }] });
     const { queue, rows } = queueOf('A/1.flac');
     onArrival(queue, rows);
-    await importer(queue).run(rows, 1, () => {});
+    await importer(queue).run(rows, () => {});
     expect(rows[0]!.state).toBe('done');
   });
 
@@ -415,7 +419,7 @@ describe('the upload sequence', () => {
     held.set('a'.repeat(64), [stored('best-of', 'The Best of ABBA', 19)]);
     const { queue, rows } = queueOf('A/1.flac');
     onArrival(queue, rows);
-    await importer(queue).run(rows, 1, () => {});
+    await importer(queue).run(rows, () => {});
     expect(calls).not.toContain('POST cloud/verify');
     expect(sent.find((call) => call.path === 'cloud/upload/init')?.body).toMatchObject({ rpmId: 'new-id' });
     expect(rows[0]!.state).toBe('done');
@@ -433,7 +437,7 @@ describe('the upload sequence', () => {
     held.set('a'.repeat(64), [stored('old-id', 'Arrival', 7)]);
     const { queue, rows } = queueOf('A/1.flac');
     onArrival(queue, rows, 1);
-    await importer(queue).run(rows, 1, () => {});
+    await importer(queue).run(rows, () => {});
     expect(calls).not.toContain('POST cloud/verify');
     expect(rows[0]!.state).toBe('done');
   });
@@ -442,21 +446,15 @@ describe('the upload sequence', () => {
   it('uploads an untagged file with the same audio as a track of its own', async () => {
     held.set('a'.repeat(64), [stored('old-id')]);
     const { queue, rows } = queueOf('A/1.flac');
-    await importer(queue).run(rows, 1, () => {});
+    await importer(queue).run(rows, () => {});
     expect(calls).not.toContain('POST cloud/verify');
-    expect(rows[0]!.state).toBe('done');
-  });
-
-  it('counts a track as imported even if its rendition fails', async () => {
-    const { queue, rows } = queueOf('A/1.flac');
-    await importer(queue, { rendition: async () => { throw new Error('encoder'); } }).run(rows, 1, () => {});
     expect(rows[0]!.state).toBe('done');
   });
 
   it('marks an unreadable file failed at once, without retrying', async () => {
     const canonical = vi.fn(async () => { throw new Error('Invalid data found when processing input'); });
     const { queue, rows } = queueOf('A/1.flac');
-    await importer(queue, { canonical }).run(rows, 1, () => {});
+    await importer(queue, { canonical }).run(rows, () => {});
     expect(rows[0]).toMatchObject({ state: 'failed', note: 'Cloud_FailUnreadable' });
     expect(canonical).toHaveBeenCalledTimes(1);
   });
@@ -471,14 +469,14 @@ describe('the upload sequence', () => {
       return json({ status: 'upload', sidecarUrl: 'sidecar', blobUrl: 'blob' });
     };
     const { queue, rows } = queueOf('A/1.flac');
-    await importer(queue).run(rows, 1, () => {});
+    await importer(queue).run(rows, () => {});
     expect(rows[0]!.state).toBe('done');
   });
 
   it('stops the run when the quota is full, and leaves the rest ready', async () => {
     answers['cloud/quota'] = () => json({ usedBytes: 999, quotaBytes: 1000, fileCount: 0 });
     const { queue, rows } = queueOf('A/1.flac', 'A/2.flac');
-    expect(await importer(queue).run(rows, 1, () => {})).toBe('full');
+    expect(await importer(queue).run(rows, () => {})).toBe('full');
     expect(rows[0]).toMatchObject({ state: 'failed', note: 'Rpm_Error_StorageFull' });
     expect(rows[1]!.state).toBe('ready');
   });
@@ -486,17 +484,16 @@ describe('the upload sequence', () => {
   it('treats an unlimited account as having room', async () => {
     answers['cloud/quota'] = () => json({ usedBytes: 999, quotaBytes: 1000, fileCount: 0, unlimited: true });
     const { queue, rows } = queueOf('A/1.flac');
-    expect(await importer(queue).run(rows, 1, () => {})).toBe('done');
+    expect(await importer(queue).run(rows, () => {})).toBe('done');
   });
 
   it('keeps an id already in the file', async () => {
     const { queue, rows } = queueOf('A/1.flac');
     rows[0]!.tags.RpmId = '072008A6-107F-4773-9DE7-EEC47E22C83F';
     const importing = importer(queue);
-    await importing.run(rows, 1, () => {});
-    expect(calls.join()).not.toContain('new-id/upload');
+    await importing.run(rows, () => {});
+    expect(batches()[0]![0]!.rpmId).toBe('072008a6-107f-4773-9de7-eec47e22c83f');
   });
-
 
   // A fingerprint long enough for the store to file: about a minute and a half of frames.
   const longPrint = { fingerprint: async () => ({ text: 'print', raw: Array.from({ length: 600 }, (_, i) => i - 300), seconds: 200 }) };
@@ -506,7 +503,9 @@ describe('the upload sequence', () => {
   it('reports the fingerprint of an uploaded track with the song it is', async () => {
     const { queue, rows } = queueOf('A/1.flac');
     queue.applyTags(rows, { Title: 'Dancing Queen', Artist: 'ABBA', Album: 'Arrival', Year: 1976 });
-    await importer(queue, longPrint).run(rows, 1, () => {});
+    const importing = importer(queue, longPrint);
+    await importing.run(rows, () => {});
+    await importing.reporting;
 
     const [items] = reportsSent();
     expect(items).toHaveLength(1);
@@ -518,10 +517,10 @@ describe('the upload sequence', () => {
   it('reports nothing for a track with no title or artist, or a fingerprint too short to file', async () => {
     const untitled = queueOf('A/1.flac');
     untitled.queue.applyTags(untitled.rows, { Artist: 'ABBA' });
-    await importer(untitled.queue, longPrint).run(untitled.rows, 1, () => {});
+    await importer(untitled.queue, longPrint).run(untitled.rows, () => {});
     const short = queueOf('A/2.flac');
     short.queue.applyTags(short.rows, { Title: 'Intro', Artist: 'ABBA' });
-    await importer(short.queue).run(short.rows, 1, () => {});
+    await importer(short.queue).run(short.rows, () => {});
 
     expect(reportsSent()).toEqual([]);
   });
@@ -531,7 +530,7 @@ describe('the upload sequence', () => {
     answers['cloud/verify'] = () => json({ files: [{ rpmId: 'known-id', ok: true }] });
     const { queue, rows } = queueOf('A/1.flac');
     queue.applyTags(rows, { Title: 'Dancing Queen', Artist: 'ABBA', AlbumArtist: 'ABBA', Album: 'Arrival', TrackNumber: 1 });
-    await importer(queue, longPrint).run(rows, 1, () => {});
+    await importer(queue, longPrint).run(rows, () => {});
     expect(reportsSent()).toEqual([]);
   });
 
@@ -539,7 +538,9 @@ describe('the upload sequence', () => {
     const paths = Array.from({ length: 10 }, (_, i) => `A/${i}.flac`);
     const { queue, rows } = queueOf(...paths);
     rows.forEach((row, i) => queue.applyTags([row], { Title: `Song ${i}`, Artist: 'ABBA' }));
-    await importer(queue, longPrint).run(rows, 2, () => {});
+    const importing = importer(queue, longPrint, 2);
+    await importing.run(rows, () => {});
+    await importing.reporting;
     expect(reportsSent().map((items) => items.length)).toEqual([8, 2]);
   });
 
@@ -557,11 +558,104 @@ describe('the upload sequence', () => {
     }
   });
 
+  // Tracks whose bytes go up only when the test says so.
+  const heldBlobs = () => {
+    const blobs: (() => void)[] = [];
+    puts = (url) => (url === 'blob' ? new Promise<void>((done) => blobs.push(done)) : Promise.resolve());
+    return blobs;
+  };
+
+  it('sends as many tracks at once as there are lanes, and confirms the ones that end together in one request', async () => {
+    const blobs = heldBlobs();
+    const { queue, rows } = queueOf('A/1.flac', 'A/2.flac', 'A/3.flac', 'A/4.flac');
+    let id = 0;
+    const running = importer(queue, {}, 3, () => `id-${++id}`).run(rows, () => {});
+    await vi.waitFor(() => expect(blobs).toHaveLength(3));
+    expect(rows.map((row) => row.state)).toEqual(['working', 'working', 'working', 'waiting']);
+    blobs.splice(0).forEach((done) => done());
+    await vi.waitFor(() => expect(blobs).toHaveLength(1));
+    expect(rows[3]!.state).toBe('working');
+    blobs.splice(0).forEach((done) => done());
+    await running;
+    expect(rows.every((row) => row.state === 'done')).toBe(true);
+    expect(batches().map((items) => items.length)).toEqual([1, 2, 1]);
+  });
+
+  it('starts nothing new when the store is full, and lets the tracks under way end', async () => {
+    const blobs = heldBlobs();
+    answers['cloud/upload/init'] = ({ title }: { title: string }) =>
+      title === '2' ? json({}, 507) : json({ status: 'upload', sidecarUrl: 'sidecar', blobUrl: 'blob' });
+    const { queue, rows } = queueOf('A/1.flac', 'A/2.flac', 'A/3.flac');
+    const running = importer(queue, {}, 2).run(rows, () => {});
+    await vi.waitFor(() => expect(rows.map((row) => row.state)).toEqual(['working', 'failed', 'waiting']));
+    blobs.forEach((done) => done());
+    expect(await running).toBe('full');
+    expect(rows.map((row) => row.state)).toEqual(['done', 'failed', 'ready']);
+  });
+
+  it('uses the same id again when the answer to a confirmation was lost', async () => {
+    let lost = 4;
+    answers['cloud/upload/complete/batch'] = (body) => (lost-- > 0 ? json({}, 502) : confirmed(200)(body));
+    const { queue, rows } = queueOf('A/1.flac');
+    let id = 0;
+    await importer(queue, {}, 1, () => `id-${++id}`).run(rows, () => {});
+    expect(rows[0]!.state).toBe('done');
+    expect(calls.filter((call) => call === 'POST cloud/upload/init')).toHaveLength(2);
+    expect(batches().flat().map((item) => item.rpmId)).toEqual(['id-1', 'id-1', 'id-1', 'id-1', 'id-1']);
+  });
+
+  it('waits when the service gives no answer, instead of failing the tracks that are left', async () => {
+    let offline = 9;
+    answers['cloud/upload/init'] = () => {
+      if (offline-- > 0) throw new TypeError('Failed to fetch');
+      return json({ status: 'upload', sidecarUrl: 'sidecar', blobUrl: 'blob' });
+    };
+    const { queue, rows } = queueOf('A/1.flac', 'A/2.flac');
+    expect(await importer(queue).run(rows, () => {})).toBe('done');
+    expect(rows.map((row) => row.state)).toEqual(['done', 'done']);
+    expect(waits.filter((ms) => ms >= 5000)).toEqual([5000, 10_000, 20_000]);
+  });
+
+  it('fails a track in the end when no answer ever comes', async () => {
+    answers['cloud/upload/init'] = () => { throw new TypeError('Failed to fetch'); };
+    const { queue, rows } = queueOf('A/1.flac');
+    expect(await importer(queue).run(rows, () => {})).toBe('done');
+    expect(rows[0]).toMatchObject({ state: 'failed', note: 'Cloud_FailUnknown' });
+  });
+
+  it('does not count a track the account holds already against the room', async () => {
+    held.set('a'.repeat(64), [stored('known-id')]);
+    answers['cloud/quota'] = () => json({ usedBytes: 1000, quotaBytes: 1000, fileCount: 0 });
+    answers['cloud/verify'] = () => json({ files: [{ rpmId: 'known-id', ok: true }] });
+    const { queue, rows } = queueOf('A/1.flac');
+    onArrival(queue, rows);
+    expect(await importer(queue).run(rows, () => {})).toBe('done');
+    expect(rows[0]!.state).toBe('known');
+  });
+
+  it('never waits for a fingerprint, and leaves out the files above the limit', async () => {
+    const prints: (() => void)[] = [];
+    const slow = { fingerprint: () => new Promise<never>((_, fail) => prints.push(() => fail(new Error('later')))) };
+    const { queue, rows } = queueOf('A/1.flac', 'A/2.flac', 'A/3.flac');
+    rows.forEach((row, i) => queue.applyTags([row], { Title: `Song ${i}`, Artist: 'ABBA' }));
+    const importing = importer(queue, slow, 1, () => 'new-id', 2);
+    expect(await importing.run(rows, () => {})).toBe('done');
+    expect(rows.every((row) => row.state === 'done')).toBe(true);
+    let ended = false;
+    void importing.reporting.then(() => (ended = true));
+    let read = 0;
+    await vi.waitFor(() => {
+      for (; prints.length > 0; read++) prints.shift()!();
+      expect(ended).toBe(true);
+    });
+    expect(read).toBe(2);
+  });
+
   it('does not fail a track over a report the store refuses', async () => {
     answers['fingerprints'] = () => json({}, 429);
     const { queue, rows } = queueOf('A/1.flac');
     queue.applyTags(rows, { Title: 'Dancing Queen', Artist: 'ABBA' });
-    expect(await importer(queue, longPrint).run(rows, 1, () => {})).toBe('done');
+    expect(await importer(queue, longPrint).run(rows, () => {})).toBe('done');
     expect(rows[0]!.state).toBe('done');
   });
 });

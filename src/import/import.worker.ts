@@ -1,9 +1,8 @@
-// The heavy part of an import, away from the page: reading tags, fingerprints, the canonical copy, and
-// the rendition.
-// It handles one message at a time.
+// The heavy part of an import, away from the page: reading tags, fingerprints, the canonical copy, and the clip
+// that recognition sends.
+// Messages can overlap where one of them awaits, so nothing in the module is held across an await.
 
 import { ADVISORY_EXPLICIT, splitExplicitMark } from './explicit-mark';
-import { LoudnessMeter, MEASURE_RATE } from './loudness';
 import { rpmIdOf } from './rpm-id';
 import { parseBlob } from 'music-metadata';
 
@@ -13,12 +12,10 @@ import type { TrackTags } from './queue';
 
 export type ToImportWorker =
   | { id: number; type: 'tags'; file: File }
-  | { id: number; type: 'loudness'; file: File }
   | { id: number; type: 'fingerprint'; file: File }
   | { id: number; type: 'clip'; file: File; kilobits: number; start: number; seconds: number }
   | { id: number; type: 'art'; file: File }
-  | { id: number; type: 'canonical'; file: File; extension: string }
-  | { id: number; type: 'rendition'; file: File; kilobits: number };
+  | { id: number; type: 'canonical'; file: File; extension: string };
 
 export interface ArtBytes {
   bytes: Uint8Array;
@@ -29,7 +26,6 @@ const module = new URL('/media/rpm-media.js', self.location.origin).href;
 const { default: createRpmMedia } = await import(/* @vite-ignore */ module);
 const media = await createRpmMedia();
 media.FS.mkdir('/in');
-media.FS.mkdir('/print');
 media.FS.mkdir('/out');
 
 const sources = new Map<number, InstanceType<typeof FileSource>>();
@@ -128,9 +124,9 @@ function canonicalOnce(input: string, output: string, forceMp4: boolean): string
   return result === 0 ? null : lastError();
 }
 
-// The output sits in the module's memory while it is hashed and handed over, so the largest file this
-// can take is limited by what a browser gives a page.
-async function canonical(file: File, extension: string): Promise<{ bytes: Uint8Array; sha256: string }> {
+// The output is copied out of the module's memory, so the largest file this can take is limited by what a browser
+// gives a page.
+function canonical(file: File, extension: string): Uint8Array {
   media.FS.mount(media.WORKERFS, { files: [file] }, '/in');
   const input = `/in/${file.name}`;
   const output = `/out/canon${extension}`;
@@ -138,9 +134,7 @@ async function canonical(file: File, extension: string): Promise<{ bytes: Uint8A
     let said = canonicalOnce(input, output, false);
     if (said !== null && isMp4Family(extension) && refusedTheCodec(said)) said = canonicalOnce(input, output, true);
     if (said !== null) throw new Error(said);
-
-    const bytes: Uint8Array = media.FS.readFile(output);
-    return { bytes, sha256: await sha256(bytes) };
+    return media.FS.readFile(output);
   } finally {
     media.FS.unmount('/in');
     try {
@@ -151,42 +145,6 @@ async function canonical(file: File, extension: string): Promise<{ bytes: Uint8A
   }
 }
 
-export interface Loudness {
-  lufs: number;
-  truePeak: number;
-}
-
-const MEASURE_FRAMES = 8192;
-
-// The whole track, read at the rate the desktop measures at, so the two give the same reading.
-function measure(file: File): Loudness | null {
-  const id = sources.size + 1;
-  sources.set(id, new FileSource(file));
-  const name = media.stringToNewUTF8(file.name);
-  const decoder = media._rm_open(id, name, MEASURE_RATE);
-  media._free(name);
-  if (!decoder) {
-    sources.delete(id);
-    return null;
-  }
-
-  const pointer = media._malloc(MEASURE_FRAMES * 8);
-  const meter = new LoudnessMeter(MEASURE_RATE);
-  try {
-    for (;;) {
-      const got = media._rm_read_pcm(decoder, pointer, MEASURE_FRAMES);
-      if (got <= 0) break;
-      meter.add(media.HEAPF32.subarray(pointer >> 2, (pointer >> 2) + got * 2), got);
-    }
-  } finally {
-    media._free(pointer);
-    media._rm_close(decoder);
-    sources.delete(id);
-  }
-  const lufs = meter.integratedLufs;
-  return meter.hasSignal && Number.isFinite(lufs) ? { lufs, truePeak: meter.truePeak } : null;
-}
-
 export interface Fingerprint {
   // The compressed form, which AcoustID reads.
   text: string;
@@ -195,10 +153,9 @@ export interface Fingerprint {
   seconds: number;
 }
 
-// The mount is its own, because a canonical copy holds /in across an await and messages can overlap there.
 function fingerprint(file: File): Fingerprint {
-  media.FS.mount(media.WORKERFS, { files: [file] }, '/print');
-  const path = media.stringToNewUTF8(`/print/${file.name}`);
+  media.FS.mount(media.WORKERFS, { files: [file] }, '/in');
+  const path = media.stringToNewUTF8(`/in/${file.name}`);
   try {
     const made = media._rm_fingerprint(path);
     if (!made) throw new Error(lastError());
@@ -214,24 +171,25 @@ function fingerprint(file: File): Fingerprint {
     }
   } finally {
     media._free(path);
-    media.FS.unmount('/print');
+    media.FS.unmount('/in');
   }
 }
 
-const RENDITION_RATE = 44100;
+const CLIP_RATE = 44100;
 
-function encode(file: File, kilobits: number, seconds: number, start = 0): Uint8Array {
+// A part of the file as AAC, for the recognition service.
+function clip(file: File, kilobits: number, start: number, seconds: number): Uint8Array {
   const id = sources.size + 1;
   sources.set(id, new FileSource(file));
   const name = media.stringToNewUTF8(file.name);
-  const decoder = media._rm_open(id, name, RENDITION_RATE);
+  const decoder = media._rm_open(id, name, CLIP_RATE);
   media._free(name);
   if (!decoder) {
     sources.delete(id);
     throw new Error(lastError());
   }
 
-  const path = '/out/rendition.m4a';
+  const path = '/out/clip.m4a';
   const out = media.stringToNewUTF8(path);
   try {
     if (start > 0 && media._rm_seek(decoder, start) < 0) throw new Error(lastError());
@@ -260,24 +218,17 @@ self.onmessage = async ({ data }: MessageEvent<ToImportWorker>) => {
         postMessage({ id: data.id, result: await readArt(data.file) });
         break;
       case 'canonical': {
-        const result = await canonical(data.file, data.extension);
-        postMessage({ id: data.id, result }, { transfer: [result.bytes.buffer as ArrayBuffer] });
+        const bytes = canonical(data.file, data.extension);
+        const result = { bytes, sha256: await sha256(bytes) };
+        postMessage({ id: data.id, result }, { transfer: [bytes.buffer as ArrayBuffer] });
         break;
       }
-      case 'loudness':
-        postMessage({ id: data.id, result: measure(data.file) });
-        break;
       case 'fingerprint':
         postMessage({ id: data.id, result: fingerprint(data.file) });
         break;
       case 'clip': {
-        const clip = encode(data.file, data.kilobits, data.seconds, data.start);
-        postMessage({ id: data.id, result: clip }, { transfer: [clip.buffer as ArrayBuffer] });
-        break;
-      }
-      case 'rendition': {
-        const rendition = encode(data.file, data.kilobits, 0);
-        postMessage({ id: data.id, result: rendition }, { transfer: [rendition.buffer as ArrayBuffer] });
+        const result = clip(data.file, data.kilobits, data.start, data.seconds);
+        postMessage({ id: data.id, result }, { transfer: [result.buffer as ArrayBuffer] });
         break;
       }
     }

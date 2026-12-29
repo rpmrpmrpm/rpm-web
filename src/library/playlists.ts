@@ -3,7 +3,7 @@
 // When the store refuses, it hands back what it holds, and the same change is made to that.
 
 import { ApiError, type Api } from '../api/http';
-import type { Transfers } from '../import/importer';
+import type { Transfers } from '../api/transfers';
 import { currentLanguage } from '../strings/loc';
 
 export interface CloudPlaylist {

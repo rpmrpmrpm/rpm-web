@@ -40,6 +40,23 @@ async function open({ files, viewport = { width: 1440, height: 900 } } = {}) {
   return { page, problems, close: () => context.close() };
 }
 
+// Answers the upload calls on the page's own address. No upload is confirmed until the test calls what this returns,
+// so the page can be read while the import runs.
+async function holdUploads(page) {
+  let letGo = () => {};
+  const held = new Promise((done) => (letGo = done));
+  const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route(`${site}/store/**`, (route) => route.fulfill({ status: 200, body: '' }));
+  await page.route(`${site}/api/cloud/quota`, (route) => json(route, { usedBytes: 0, quotaBytes: 1e12, fileCount: 0 }));
+  await page.route(`${site}/api/cloud/upload/init`, (route) => json(route, { status: 'upload', sidecarUrl: `${site}/store/sidecar`, blobUrl: `${site}/store/blob` }));
+  await page.route(`${site}/api/cloud/upload/complete/batch`, async (route) => {
+    await held;
+    const { items } = route.request().postDataJSON();
+    await json(route, { items: items.map(({ rpmId }) => ({ rpmId, status: 200 })), quota: { usedBytes: 1, quotaBytes: 1e12, fileCount: 1 } });
+  });
+  return letGo;
+}
+
 const next = (page) => page.click('.setup footer .keys button:last-child');
 
 test('the setup keys stand clear of the bottom edge, and Next is a solid accent apart from Skip', async () => {
@@ -163,18 +180,7 @@ test('an empty library opens on the setup, which ends at the Import pane with wh
 
 test('the phone step asks to keep the page open while the import from the setup uploads', async () => {
   const { page, problems, close } = await open({ files: [] });
-  // The upload calls, answered on the page's own address. complete waits until the test lets it go.
-  let letGo = () => {};
-  const held = new Promise((done) => (letGo = done));
-  const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  await page.route(`${site}/store/**`, (route) => route.fulfill({ status: 200, body: '' }));
-  await page.route(`${site}/api/cloud/quota`, (route) => json(route, { usedBytes: 0, quotaBytes: 1e12, fileCount: 0 }));
-  await page.route(`${site}/api/cloud/upload/init`, (route) => json(route, { status: 'upload', sidecarUrl: `${site}/store/sidecar`, blobUrl: `${site}/store/blob` }));
-  await page.route(`${site}/api/cloud/upload/complete`, async (route) => {
-    await held;
-    await json(route, { usedBytes: 1, quotaBytes: 1e12, fileCount: 1 });
-  });
-  await page.route(`${site}/api/cloud/rendition/*/upload*`, (route) => json(route, { url: `${site}/store/rendition` }));
+  const letGo = await holdUploads(page);
 
   await page.click('.setup .hello button:has-text("Continue")');
   await page.waitForSelector('.setup h1:has-text("Country and language")');
@@ -251,19 +257,7 @@ test('a medium window keeps the library beside Track info and the radio, and Imp
 
 test('an import shows its progress where the list was, and asks once whether to close the pane', async () => {
   const { page, problems, close } = await open();
-  // The upload calls, answered on the page's own address. complete waits until the test lets it go, so the
-  // progress can be read while the run is on.
-  let letGo = () => {};
-  const held = new Promise((done) => (letGo = done));
-  const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  await page.route(`${site}/store/**`, (route) => route.fulfill({ status: 200, body: '' }));
-  await page.route(`${site}/api/cloud/quota`, (route) => json(route, { usedBytes: 0, quotaBytes: 1e12, fileCount: 0 }));
-  await page.route(`${site}/api/cloud/upload/init`, (route) => json(route, { status: 'upload', sidecarUrl: `${site}/store/sidecar`, blobUrl: `${site}/store/blob` }));
-  await page.route(`${site}/api/cloud/upload/complete`, async (route) => {
-    await held;
-    await json(route, { usedBytes: 1, quotaBytes: 1e12, fileCount: 1 });
-  });
-  await page.route(`${site}/api/cloud/rendition/*/upload*`, (route) => json(route, { url: `${site}/store/rendition` }));
+  const letGo = await holdUploads(page);
 
   await page.waitForSelector('.rail');
   await page.click('.rail button:has-text("Import")');

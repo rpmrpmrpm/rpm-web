@@ -2,9 +2,9 @@
 // hidden, wired to the app's own importer, catalogue, favourites and playlists. Media server sign-ins are
 // kept for the page's life only; after a reload the person signs in again.
 
-import { api, catalogue, cloud, importMedia, playlists, session } from '../../../app';
+import { api, catalogue, cloud, importMedia, playlists, session, uploadLine } from '../../../app';
 import { readQuota } from '../../../api/wire';
-import { browserTransfers, Importer } from '../../../import/importer';
+import { Importer } from '../../../import/importer';
 import { ImportQueue, type ImportRow, type PickedFile } from '../../../import/queue';
 import { utcTicks } from '../../../library/favorites';
 import { ibroadcastRevoke, IBroadcastServer, type IBroadcastAccount, type IBroadcastSession } from '../../../migration/ibroadcast';
@@ -99,15 +99,20 @@ export async function unfinished(): Promise<RecordState[]> {
   }
 }
 
-// One file at a time through the app's own importer, in a queue of its own that is emptied after each
-// file, so a large import never holds more than the file in hand.
+// How many downloaded files are kept for their fingerprint after their upload.
+const PRINTS_KEPT = 4;
+
+// Each file through the app's own importer, in a queue of its own that a file leaves when it is through, so a
+// large import holds only the files under way.
 function trackImporter(): TrackImporter {
   const queue = new ImportQueue();
-  const importer = new Importer(api, importMedia, browserTransfers, catalogue, queue);
+  const importer = new Importer(api, importMedia, uploadLine, catalogue, queue, PRINTS_KEPT);
+  let files = 0;
   return {
     async importOne(file, path, addedAt, replace) {
       const unreadable = { failed: 'Migration_ReasonReadFailed', final: true };
-      const [row] = queue.add([{ file, path }]);
+      // The queue takes a path once. Two tracks under way can have the same path, so each gets a folder of its own.
+      const [row] = queue.add([{ file, path: `${++files}/${path}` }]);
       if (!row) return unreadable;
       try {
         if (row.state !== 'reading') return unreadable;
@@ -221,6 +226,7 @@ export async function startMigration(library: SourceLibrary, connection: Connect
       importer: trackImporter(),
       cloud: migrationCloud,
       server: serverFor(connection),
+      lanes: uploadLine.lanes,
       picked: connection.kind === 'musicbee' || connection.kind === 'itunes' || connection.kind === 'playlistfiles' ? connection.picked : new Map(),
       label,
       progress: (progress) => {

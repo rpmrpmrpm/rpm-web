@@ -6,8 +6,6 @@ import { catalogue, importer, importMedia, importQueue } from '../../app';
 import { allImported, type ImportRow, type PickedFile } from '../../import/queue';
 import { text } from '../../strings/loc';
 
-const SMALL = /Mobi|Android|iPhone|iPad/.test(navigator.userAgent);
-
 class Importing {
   running = $state(false);
   // Why the last import stopped, or empty.
@@ -63,7 +61,7 @@ export async function runImport() {
   }
 
   try {
-    const outcome = await importer.run(rows, SMALL ? 1 : 3, (count) => (importing.through = count));
+    const outcome = await importer.run(rows, (count) => (importing.through = count));
     if (outcome === 'full') importing.message = text('Rpm_Error_StorageFull');
     importing.allImported = allImported(importQueue.rows);
   } finally {

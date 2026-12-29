@@ -10,13 +10,15 @@ import { changeOfHeart, everyHeart } from './social/hearts';
 import { PresenceBeat } from './social/presence';
 import { ListeningShare, type Playing } from './social/listening';
 import { Api } from './api/http';
+import { browserTransfers } from './api/transfers';
 import type { LinkAccess } from './api/wire';
 import { Profiles } from './api/profile';
 import { Session } from './api/session';
 import { LOCK_SCREEN_ART, Player } from './audio/player';
 import { offerFor, settles, StreamQuality } from './audio/ladder';
 import { Volume } from './audio/volume';
-import { browserTransfers, Importer } from './import/importer';
+import { Importer } from './import/importer';
+import { UploadLine } from './import/upload-line';
 import { Articles } from './library/articles';
 import { currentLanguage } from './strings/loc';
 import { ArtistArt } from './library/artist-art';
@@ -164,7 +166,10 @@ export const remoteTags = new RemoteTags(sidecars);
 export const lyrics = new Lyrics(api);
 export const importMedia = new WorkerMedia();
 export const importQueue = new ImportQueue();
-export const importer = new Importer(api, importMedia, browserTransfers, catalogue, importQueue, undefined, releaseLookup);
+// A phone has less memory and a weaker radio than a computer.
+const PHONE = /Mobi|Android|iPhone|iPad/.test(navigator.userAgent);
+export const uploadLine = new UploadLine(api, browserTransfers, PHONE ? { start: 1, most: 3, bytes: 100e6 } : { start: 3, most: 10, bytes: 400e6 });
+export const importer = new Importer(api, importMedia, uploadLine, catalogue, importQueue, Infinity, undefined, releaseLookup);
 export const recogniser = new Recogniser(api, importMedia, importQueue);
 export const queueKeeper = new QueueKeeper(importQueue, browserQueue);
 

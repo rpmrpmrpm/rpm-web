@@ -1,10 +1,12 @@
-// The web app's import run: the tracks of another app's library, matched against what the account holds,
-// uploaded through the normal importer, with their details sent, one album at a time; then the
-// playlists. It is RPM.Core/Migration/MigrationRun.cs of the desktop app, without the cloud-only staging
-// (the web app always imports to the cloud, one file in memory at a time).
+// The web app's import run: the tracks of another app's library, matched against what the account holds and
+// uploaded through the normal importer, album by album and as many tracks at a time as there are lanes; the
+// details of an album when its last track is through; then the playlists. It is
+// RPM.Core/Migration/MigrationRun.cs of the desktop app, without the cloud-only staging (the web app always
+// imports to the cloud, and a track keeps its lane from its download to the end of its upload).
 
 import type { PickedFile, TrackTags } from '../import/queue';
-import { QuotaFull } from '../import/importer';
+import type { UploadLanes } from '../import/upload-lanes';
+import { QuotaFull } from '../import/upload-line';
 import { albumBatches, albumKey, LENGTH_TOLERANCE, lossless, loose, mergeDetails, songKey } from './merge';
 import { deviceId, tagRule, type SourceLibrary, type SourceTrack } from './model';
 import type { MigrationRecord, PlaylistOutcome, TrackState } from './record';
@@ -70,7 +72,7 @@ export type RunEnd = 'finished' | 'paused' | 'signin' | 'cloudfull' | 'failed';
 // 'waiting': the media server or the cloud gives no answer, and the run tries again by itself.
 export type Stage = 'tracks' | 'playlists' | 'finishing' | 'waiting';
 
-// Where one track of the album being imported is. 'notimported' is for this time: a track that can be tried
+// Where one track of the album on the card is. Several can be 'working' at the same time. 'notimported' is for this time: a track that can be tried
 // again is tried later in the run.
 export type AlbumTrackState = 'waiting' | 'working' | 'done' | 'already' | 'notimported';
 
@@ -82,7 +84,7 @@ export interface AlbumTrackNow {
   state: AlbumTrackState;
 }
 
-// The album being imported, with its tracks in track order. A track with no album has a card of its own, with
+// The album being imported, the first of them when several are, with its tracks in track order. A track with no album has a card of its own, with
 // the track's title as the title. year is 0 when no track has one.
 export interface AlbumNow {
   title: string;
@@ -122,6 +124,7 @@ export interface RunOptions {
   importer: TrackImporter;
   cloud: MigrationCloud;
   server: MediaServer | null;
+  lanes: UploadLanes;
   picked: ReadonlyMap<string, PickedFile>;
   label: string; // shown in brackets on a renamed playlist
   progress: (progress: RunProgress) => void;
@@ -135,7 +138,21 @@ class Stop {
   constructor(readonly end: RunEnd) {}
 }
 
+// An album under way in one pass over the library, and the details its tracks gather until the last one is through.
+interface AlbumRun {
+  tracks: SourceTrack[]; // the whole album, in track order
+  waiting: SourceTrack[]; // the tracks of this pass that have no lane yet
+  working: number; // how many have one
+  bytes: number; // the size of this pass's tracks
+  sent: number; // the size of the ones that were uploaded
+  ratings: { rpmId: string; rating: number }[];
+  plays: { rpmId: string; plays: number; lastPlayedAt: number }[];
+  added: { rpmId: string; addedAt: number }[];
+}
+
 const BATCH = 200;
+// What a track counts for in the lanes when its source gives no size.
+const UNKNOWN_SIZE = 40e6;
 const seconds = (at: Date | null) => (at ? Math.floor(at.getTime() / 1000) : 0);
 // How long to wait for a server or the cloud that gives no answer: 5 seconds, doubling to at most a minute.
 const connectionWait = (waits: number) => Math.min(60_000, 5_000 * 2 ** Math.min(waits, 4));
@@ -161,17 +178,9 @@ export async function runMigration(options: RunOptions): Promise<RunEnd> {
     const title = loose(track.title);
     if (title) byTitle.set(title, [...(byTitle.get(title) ?? []), track]);
   };
-  // The song the account holds already, or undefined. First the same artist, album and title. Then, for a
-  // song whose tags rpm corrected after its own import, the same title in its loose form with the artist or
-  // the album still the same. A title alone is not enough: "Intro" is on many records.
-  const sameSong = (track: SourceTrack): CatalogueTrack | undefined => {
-    const close = (c: CatalogueTrack) => Math.abs(c.durationSeconds - track.durationSeconds) <= LENGTH_TOLERANCE;
-    const exact = catalogue.get(songKey(track.artist, track.album, track.title))?.find(close);
-    if (exact) return exact;
-    const artist = loose(track.artist);
-    const album = loose(track.album);
-    return byTitle.get(loose(track.title))?.find((c) => close(c) && ((artist !== '' && loose(c.artist) === artist) || (album !== '' && loose(c.album) === album)));
-  };
+  // The song the account holds already, or undefined.
+  const sameSong = (track: SourceTrack): CatalogueTrack | undefined =>
+    catalogue.get(songKey(track.artist, track.album, track.title))?.find((c) => isSong(track, c)) ?? byTitle.get(loose(track.title))?.find((c) => isSong(track, c));
   for (const track of cloud.catalogue()) learn(track);
   const byFile = new Map<string, string>();
 
@@ -195,21 +204,46 @@ export async function runMigration(options: RunOptions): Promise<RunEnd> {
     if (!wasThrough && record.through(track.sourceId)) done += track.sizeBytes;
   };
 
-  // The album card: the album being imported and the track the run is working on. The states are read from the
-  // record, which is in memory, each time a report asks.
-  let card: { tracks: SourceTrack[]; working: string | null } | null = null;
+  // What is under way: the albums with a track that is not through, and the tracks in a lane, each in the order
+  // they started. offline holds the tracks that wait for a server or the cloud to answer.
+  const open: AlbumRun[] = [];
+  const working = new Map<string, SourceTrack>();
+  const offline = new Set<string>();
+  // The first thing that stopped the run. No track starts after it, and the ones in a lane end first.
+  let stopped: { by: unknown } | null = null;
+  // Those that wait for a track or an album to end.
+  let waiters: (() => void)[] = [];
+  const nextEnd = () => new Promise<void>((go) => waiters.push(go));
+  const ended = () => {
+    const now = waiters;
+    waiters = [];
+    for (const go of now) go();
+  };
+  // The albums are closed one after another, so an older state of the record is never written over a newer one.
+  let closing: Promise<void> = Promise.resolve();
+
+  // The album card. The states are read from the record, which is in memory, each time a report asks. An album
+  // that is through stays on the card until the next one starts.
+  let card: SourceTrack[] | null = null;
   const cardNow = (): AlbumNow | null => {
+    const album = open[0];
+    // Tracks with no album are batched by artist; each of them has a card of its own.
+    if (album?.tracks[0]!.album.trim()) card = album.tracks;
+    else if (album) {
+      const track = album.tracks.find((t) => working.has(t.sourceId));
+      if (track) card = [track];
+    }
     if (!card) return null;
-    const first = card.tracks[0]!;
+    const first = card[0]!;
     return {
       title: (first.album.trim() ? first.album : first.title).trim(),
       artist: artistOf(first),
-      year: card.tracks.find((t) => t.year > 0)?.year ?? 0,
-      tracks: card.tracks.map((t) => ({
+      year: card.find((t) => t.year > 0)?.year ?? 0,
+      tracks: card.map((t) => ({
         number: t.trackNumber,
         title: t.title,
         bytes: t.sizeBytes,
-        state: t.sourceId === card!.working ? 'working' : cardState(record.stateOf(t.sourceId)),
+        state: working.has(t.sourceId) ? 'working' : cardState(record.stateOf(t.sourceId)),
       })),
     };
   };
@@ -243,6 +277,9 @@ export async function runMigration(options: RunOptions): Promise<RunEnd> {
     options.progress({ stage, counts: record.counts(), bytesDone: done, bytesTotal: total, album: cardNow(), landed, timeLeft });
   };
 
+  // The run waits when every track under way does.
+  const reportTracks = () => report(offline.size > 0 && offline.size === working.size ? 'waiting' : 'tracks');
+
   try {
     // An unreadable quota is not a full one: wait and read it again.
     let space = await cloud.quota();
@@ -263,23 +300,25 @@ export async function runMigration(options: RunOptions): Promise<RunEnd> {
 
       for (const album of albumBatches(library.tracks)) {
         const work = album.filter((t) => due.has(t.sourceId));
-        if (work.length === 0) continue;
-        if (!space.unlimited && space.used + uploaded + work.reduce((sum, t) => sum + t.sizeBytes, 0) > space.quota) throw new Stop('cloudfull');
-        const sent = await albumRun(album, work);
-        uploaded += sent;
-        albums.push({ at: now(), bytes: work.reduce((sum, t) => sum + t.sizeBytes, 0) });
-        await record.flush();
-        report('tracks');
+        if (work.length > 0) await startAlbum(album, work, space);
       }
+      await allEnded();
+      if (stopped) break;
     }
   } catch (error) {
+    stopped ??= { by: error };
+    await allEnded();
+  }
+
+  if (stopped) {
+    const { by } = stopped as { by: unknown };
     await record.flush();
-    if (error instanceof Stop) {
-      if (error.end === 'cloudfull') await playlistStep();
-      return error.end;
+    if (by instanceof Stop) {
+      if (by.end === 'cloudfull') await playlistStep();
+      return by.end;
     }
     if (signal.aborted) return 'paused';
-    throw error;
+    throw by;
   }
 
   await playlistStep();
@@ -288,47 +327,108 @@ export async function runMigration(options: RunOptions): Promise<RunEnd> {
   await record.flush();
   return 'finished';
 
-  // One album: each track due (in work) matched or uploaded, in the order of the album card, then their
-  // ratings, plays and dates in batches. The batches are sent even when the album stops part-way.
-  async function albumRun(album: SourceTrack[], work: SourceTrack[]): Promise<number> {
-    const ratings: { rpmId: string; rating: number }[] = [];
-    const plays: { rpmId: string; plays: number; lastPlayedAt: number }[] = [];
-    const added: { rpmId: string; addedAt: number }[] = [];
-    // Tracks with no album are batched by artist; each of them has a card of its own.
-    const named = album[0]!.album.trim() !== '';
-    const ordered = inTrackOrder(album);
-    const due = new Set(work.map((t) => t.sourceId));
-    let sent = 0;
-    try {
-      for (const track of ordered.filter((t) => due.has(t.sourceId))) {
-        card = { tracks: named ? ordered : [track], working: null };
-        // A server or a cloud that gives no answer is waited for, and the same track tried again. It costs the
-        // track no attempt: the network being down says nothing about the file.
-        for (let waits = 0; ; waits++) {
-          if (signal.aborted) throw new Stop('paused');
-          card.working = track.sourceId;
-          report('tracks');
-          const wasThrough = record.through(track.sourceId);
-          const step = await trackRun(track, ratings, plays, added);
-          if (step !== 'again') card.working = null;
-          through(track, wasThrough);
-          const state = record.stateOf(track.sourceId);
-          if (state === 'imported' || state === 'already') land(track);
-          report('tracks');
-          if (step !== 'again') {
-            sent += step;
-            break;
-          }
-          report('waiting');
-          await delay(connectionWait(waits), signal);
-        }
-      }
-    } finally {
-      for (let i = 0; i < ratings.length; i += BATCH) await best(() => cloud.putRatings(ratings.slice(i, i + BATCH)));
-      for (let i = 0; i < plays.length; i += BATCH) await best(() => cloud.putPlays(deviceId(library), plays.slice(i, i + BATCH)));
-      for (let i = 0; i < added.length; i += BATCH) await best(() => cloud.putAdded(added.slice(i, i + BATCH)));
+  async function allEnded() {
+    while (open.length > 0) await nextEnd();
+  }
+
+  // Starts the tracks of one album that are due (work), in the order of the album card, each when it has a lane.
+  // Returns when the last one has started, or when something stopped the run.
+  async function startAlbum(tracks: SourceTrack[], work: SourceTrack[], space: { used: number; quota: number; unlimited: boolean }) {
+    const bytes = work.reduce((sum, t) => sum + t.sizeBytes, 0);
+    // An album is imported whole or not at all. The albums under way may need less than their size, because the
+    // account can hold songs of them, so an album that does not fit beside them waits until they are through.
+    while (!stopped && !space.unlimited && space.used + uploaded + open.reduce((sum, a) => sum + a.bytes, 0) + bytes > space.quota) {
+      if (open.length === 0) throw new Stop('cloudfull');
+      await nextEnd();
     }
-    return sent;
+    if (stopped) return;
+
+    const album: AlbumRun = { tracks: inTrackOrder(tracks), waiting: inTrackOrder(work), working: 0, bytes, sent: 0, ratings: [], plays: [], added: [] };
+    open.push(album);
+    for (let track = album.waiting[0]; track && !stopped; track = album.waiting[0]) {
+      const next = track;
+      // The second entry of a file or a song is matched with what the first one left, so the two never go at the
+      // same time. Only this loop starts tracks, so nothing new can clash while it waits for the lane.
+      if ([...working.values()].some((other) => fileKey(other) === fileKey(next) || isSong(next, other))) {
+        await nextEnd();
+        continue;
+      }
+      const leave = await options.lanes.enter(next.sizeBytes || UNKNOWN_SIZE);
+      if (stopped || signal.aborted) {
+        stopped ??= { by: new Stop('paused') };
+        leave();
+        break;
+      }
+      album.waiting.shift();
+      album.working++;
+      working.set(next.sourceId, next);
+      void inLane(album, next, leave);
+    }
+    // The last track of the album closes it.
+    if (album.waiting.length === 0) return;
+    // The run stopped: the tracks that did not start leave the album, so it ends with the ones that did.
+    album.waiting = [];
+    if (album.working === 0) close(album);
+  }
+
+  async function inLane(album: AlbumRun, track: SourceTrack, leave: () => void) {
+    try {
+      await untilAnswered(album, track);
+    } catch (error) {
+      stopped ??= { by: error };
+    }
+    working.delete(track.sourceId);
+    album.working--;
+    leave();
+    reportTracks();
+    if (album.working === 0 && album.waiting.length === 0) close(album);
+    ended();
+  }
+
+  // A server or a cloud that gives no answer is waited for, and the same track tried again. It costs the track no
+  // attempt: the network being down says nothing about the file.
+  async function untilAnswered(album: AlbumRun, track: SourceTrack) {
+    for (let waits = 0; !stopped; waits++) {
+      if (signal.aborted) throw new Stop('paused');
+      reportTracks();
+      const wasThrough = record.through(track.sourceId);
+      const step = await trackRun(track, album.ratings, album.plays, album.added);
+      through(track, wasThrough);
+      const state = record.stateOf(track.sourceId);
+      if (state === 'imported' || state === 'already') land(track);
+      if (step !== 'again') {
+        album.sent += step;
+        return;
+      }
+      offline.add(track.sourceId);
+      reportTracks();
+      try {
+        await delay(connectionWait(waits), signal);
+      } finally {
+        offline.delete(track.sourceId);
+      }
+    }
+  }
+
+  // The end of an album: the ratings, plays and dates of its tracks in batches, and the record. An album that
+  // stopped part-way sends the details of the tracks that are in.
+  function close(album: AlbumRun) {
+    closing = closing.then(async () => {
+      const { ratings, plays, added } = album;
+      try {
+        for (let i = 0; i < ratings.length; i += BATCH) await best(() => cloud.putRatings(ratings.slice(i, i + BATCH)));
+        for (let i = 0; i < plays.length; i += BATCH) await best(() => cloud.putPlays(deviceId(library), plays.slice(i, i + BATCH)));
+        for (let i = 0; i < added.length; i += BATCH) await best(() => cloud.putAdded(added.slice(i, i + BATCH)));
+        await record.flush();
+      } catch (error) {
+        stopped ??= { by: error };
+      }
+      uploaded += album.sent;
+      albums.push({ at: now(), bytes: album.bytes });
+      open.splice(open.indexOf(album), 1);
+      reportTracks();
+      ended();
+    });
   }
 
   async function trackRun(
@@ -485,7 +585,18 @@ export async function runMigration(options: RunOptions): Promise<RunEnd> {
   }
 }
 
-// A detail that does not reach the cloud is sent again by the next run; it never stops the import.
+// Whether two entries are one song. First the same artist, album and title. Then, for a song whose tags rpm
+// corrected after its own import, the same title in its loose form with the artist or the album still the same. A
+// title alone is not enough: "Intro" is on many records.
+function isSong(track: SourceTrack, other: Pick<CatalogueTrack, 'artist' | 'album' | 'title' | 'durationSeconds'>): boolean {
+  if (Math.abs(other.durationSeconds - track.durationSeconds) > LENGTH_TOLERANCE) return false;
+  if (songKey(other.artist, other.album, other.title) === songKey(track.artist, track.album, track.title)) return true;
+  if (loose(other.title) !== loose(track.title)) return false;
+  const artist = loose(track.artist);
+  const album = loose(track.album);
+  return (artist !== '' && loose(other.artist) === artist) || (album !== '' && loose(other.album) === album);
+}
+
 const artistOf = (track: SourceTrack) => (track.albumArtist.trim() ? track.albumArtist : track.artist).trim();
 
 // By disc, then by track number. Tracks with the same numbers keep the source's order.
@@ -500,6 +611,7 @@ function cardState(state: TrackState | null): AlbumTrackState {
   }
 }
 
+// A detail that does not reach the cloud is sent again by the next run; it never stops the import.
 async function best(send: () => Promise<void>) {
   try {
     await send();

@@ -3,8 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { Api, type Reply } from '../../src/api/http';
 import { partial, whole } from './replies';
 import { askStore, decideBySong, flagsBySong, MOST_SONG_SEARCHES, SONG_BREATH_MS, type AdvisoryAsk, type Catalogue, type Imported, type Song } from '../../src/import/explicit-fill';
-import { Importer, type Transfers } from '../../src/import/importer';
+import { Importer } from '../../src/import/importer';
 import type { ImportMedia } from '../../src/import/media';
+import { UploadLine } from '../../src/import/upload-line';
 import { ImportQueue } from '../../src/import/queue';
 import { ReleaseLookup } from '../../src/import/release';
 
@@ -171,8 +172,10 @@ describe('the explicit look-up after an import, for a record with no sure releas
       calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : null });
       if (path === 'cloud/quota') return json({ usedBytes: 0, quotaBytes: 1000, fileCount: 0 });
       if (path === 'cloud/upload/init') return json({ status: 'upload', sidecarUrl: 'sidecar', blobUrl: 'blob', checksumSha256: 'sum' });
-      if (path === 'cloud/upload/complete') return json({ usedBytes: 3, quotaBytes: 1000, fileCount: 1 });
-      if (path.startsWith('cloud/rendition')) return json({ url: 'rendition' });
+      if (path === 'cloud/upload/complete/batch') {
+        const { items } = calls.at(-1)!.body as { items: { rpmId: string }[] };
+        return json({ items: items.map(({ rpmId }) => ({ rpmId, status: 200 })), quota: { usedBytes: 3, quotaBytes: 1000, fileCount: 1 } });
+      }
       return json({});
     });
     const api = new Api('/api/', { accessToken: async () => 't' }, fetcher as unknown as typeof fetch, async () => {});
@@ -180,12 +183,10 @@ describe('the explicit look-up after an import, for a record with no sure releas
       tags: async () => ({ tags: {}, hasArt: false }),
       art: async () => null,
       canonical: async () => ({ bytes: new Uint8Array([1, 2, 3]), sha256: 'a'.repeat(64) }),
-      rendition: async () => new Uint8Array(2),
-      loudness: async () => null,
       fingerprint: async () => ({ text: 'print', raw: [1], seconds: 1 }),
       clip: async () => new Uint8Array(1),
     };
-    const transfers: Transfers = { put: async () => {} };
+    const line = new UploadLine(api, { put: async () => {} }, { start: 1, most: 1, bytes: 1e9 }, async () => {});
     // The catalogue knows no release of this record; the store has its songs.
     const catalogue: Catalogue = {
       searchRpm: async () => [],
@@ -203,9 +204,8 @@ describe('the explicit look-up after an import, for a record with no sure releas
     for (const row of rows) row.state = 'ready';
 
     let id = 0;
-    const importer = new Importer(api, media, transfers, { copiesOf: () => [] }, queue, () => `id-${++id}`, catalogue);
-    importer.explicitPause = async () => {};
-    await importer.run(rows, 1, () => {});
+    const importer = new Importer(api, media, line, { copiesOf: () => [] }, queue, Infinity, () => `id-${++id}`, catalogue);
+    await importer.run(rows, () => {});
     expect(await importer.flagging).toBe(1);
 
     const push = calls.find((call) => call.path === 'cloud/catalog/tags' && JSON.stringify(call.body).includes('advisory'));

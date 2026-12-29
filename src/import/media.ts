@@ -1,6 +1,6 @@
-// Calls to the import worker, as promises.
+// Calls to the import workers, as promises.
 
-import type { ArtBytes, Fingerprint, Loudness, ToImportWorker } from './import.worker';
+import type { ArtBytes, Fingerprint, ToImportWorker } from './import.worker';
 import type { TrackTags } from './queue';
 
 type Message = ToImportWorker extends infer M ? (M extends { id: number } ? Omit<M, 'id'> : never) : never;
@@ -9,13 +9,12 @@ export interface ImportMedia {
   tags(file: File): Promise<{ tags: TrackTags; hasArt: boolean }>;
   art(file: File): Promise<ArtBytes | null>;
   canonical(file: File, extension: string): Promise<{ bytes: Uint8Array; sha256: string }>;
-  loudness(file: File): Promise<Loudness | null>;
   fingerprint(file: File): Promise<Fingerprint>;
   clip(file: File, kilobits: number, start: number, seconds: number): Promise<Uint8Array>;
-  rendition(file: File, kilobits: number): Promise<Uint8Array>;
 }
 
-export class WorkerMedia implements ImportMedia {
+// One worker, started by the first call to it.
+class ImportWorker {
   private worker: Worker | null = null;
   private ready: Promise<void> | null = null;
   private nextId = 1;
@@ -36,7 +35,7 @@ export class WorkerMedia implements ImportMedia {
     return this.ready;
   }
 
-  private async call<T>(message: Message): Promise<T> {
+  async call<T>(message: Message): Promise<T> {
     await this.start();
     const id = this.nextId++;
     return new Promise<T>((done, fail) => {
@@ -44,13 +43,24 @@ export class WorkerMedia implements ImportMedia {
       this.worker!.postMessage({ ...message, id });
     });
   }
+}
+
+export class WorkerMedia implements ImportMedia {
+  // Reading and copying a file takes a moment, and an upload waits for it. A fingerprint and a clip decode the
+  // audio, which takes seconds, so they have a worker of their own.
+  private readonly files = new ImportWorker();
+  private readonly audio = new ImportWorker();
 
   tags(file: File) {
-    return this.call<{ tags: TrackTags; hasArt: boolean }>({ type: 'tags', file });
+    return this.files.call<{ tags: TrackTags; hasArt: boolean }>({ type: 'tags', file });
   }
 
-  loudness(file: File) {
-    return this.call<Loudness | null>({ type: 'loudness', file });
+  art(file: File) {
+    return this.files.call<ArtBytes | null>({ type: 'art', file });
+  }
+
+  canonical(file: File, extension: string) {
+    return this.files.call<{ bytes: Uint8Array; sha256: string }>({ type: 'canonical', file, extension });
   }
 
   // One fingerprint per file: Recognise and the report after the upload ask for the same one, and each costs a
@@ -60,7 +70,7 @@ export class WorkerMedia implements ImportMedia {
   fingerprint(file: File) {
     let print = this.prints.get(file);
     if (!print) {
-      print = this.call<Fingerprint>({ type: 'fingerprint', file });
+      print = this.audio.call<Fingerprint>({ type: 'fingerprint', file });
       this.prints.set(file, print);
       print.catch(() => this.prints.delete(file));
     }
@@ -68,18 +78,6 @@ export class WorkerMedia implements ImportMedia {
   }
 
   clip(file: File, kilobits: number, start: number, seconds: number) {
-    return this.call<Uint8Array>({ type: 'clip', file, kilobits, start, seconds });
-  }
-
-  art(file: File) {
-    return this.call<ArtBytes | null>({ type: 'art', file });
-  }
-
-  canonical(file: File, extension: string) {
-    return this.call<{ bytes: Uint8Array; sha256: string }>({ type: 'canonical', file, extension });
-  }
-
-  rendition(file: File, kilobits: number) {
-    return this.call<Uint8Array>({ type: 'rendition', file, kilobits });
+    return this.audio.call<Uint8Array>({ type: 'clip', file, kilobits, start, seconds });
   }
 }

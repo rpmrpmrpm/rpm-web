@@ -1,10 +1,9 @@
 // The upload sequence for one track, and the run over a queue. It follows CloudSyncService.Upload and
-// RpmCloudClient.UploadAsync on the desktop. A track counts as imported when cloud/upload/complete has
-// answered, and not before.
+// RpmCloudClient.UploadAsync on the desktop. A track counts as imported when the service has confirmed it, and
+// not before. Nothing is encoded here: the service makes the 128 kbit/s copy and measures the loudness.
 
 import { withoutRpmIds } from '../api/entry-ids';
 import { ApiError, type Api } from '../api/http';
-import type { CloudQuota } from '../api/wire';
 import { readQuota } from '../api/wire';
 import { coverKeyForTrack, discKeyForTrack } from '../library/art-key';
 import { releaseOf, sameReleaseCopy, type StoredCopy } from '../library/grouping';
@@ -13,10 +12,12 @@ import { askFor, askStore, byRecord, findRelease, flagsBySong, flagsFor, wants }
 import type { ImportMedia } from './media';
 import { listedTitle, relativePath } from './naming';
 import type { ImportQueue, ImportRow, PictureOrigin } from './queue';
+import { QuotaFull, type UploadLine } from './upload-line';
 
-const FREE_KILOBITS = 128;
 const MAX_COVER_BYTES = 12 * 1024 * 1024;
 const TRIES = 3;
+// How often a track of a run waits for a service that gives no answer before it fails: about seven minutes in all.
+const NO_ANSWER_WAITS = 10;
 // Reports per request to the fingerprint database, as the desktop sends them: small enough to answer inside the
 // store's time limit, which looks every report up against the whole database.
 const REPORT_BATCH = 8;
@@ -46,32 +47,6 @@ interface InitAnswer {
   ranges?: { offset: number; length: number }[];
 }
 
-export interface PutOptions {
-  contentType: string;
-  checksum?: string;
-  onProgress?: (fraction: number) => void;
-}
-
-export interface Transfers {
-  put(url: string, body: Uint8Array, options: PutOptions): Promise<void>;
-}
-
-// A PUT to a presigned address, with progress, which fetch cannot report for an upload.
-export const browserTransfers: Transfers = {
-  put(url, body, options) {
-    return new Promise((done, fail) => {
-      const request = new XMLHttpRequest();
-      request.open('PUT', url);
-      request.setRequestHeader('Content-Type', options.contentType);
-      if (options.checksum) request.setRequestHeader('x-amz-checksum-sha256', options.checksum);
-      request.upload.onprogress = (event) => options.onProgress?.(event.lengthComputable ? event.loaded / event.total : 0);
-      request.onload = () => (request.status < 300 ? done() : fail(new ApiError(request.status, 'The store refused the upload.')));
-      request.onerror = () => fail(new ApiError(0, 'The upload was interrupted.'));
-      request.send(body as BufferSource);
-    });
-  },
-};
-
 // A failure that the same bytes would meet again, as CloudFailure.Classify decides from ffmpeg's words.
 // Anything not recognised is not permanent: wrongly giving up loses a track, wrongly retrying costs a try.
 export function classify(said: string): { key: string; permanent: boolean } {
@@ -86,8 +61,6 @@ export function classify(said: string): { key: string; permanent: boolean } {
   }
   return { key: 'Cloud_FailUnknown', permanent: false };
 }
-
-export class QuotaFull extends Error {}
 
 export type RowOutcome = { rpmId: string } | { failed: string; final: boolean; noAnswer: boolean };
 
@@ -167,18 +140,21 @@ export interface Holdings {
 }
 
 export class Importer {
-  running = false;
-  stopped = false;
-  private quota: CloudQuota | null = null;
   private readonly coversDone = new Set<string>();
   private readonly discsDone = new Set<string>();
+  // The ids of uploads that were not confirmed, by audio and path. The service may have stored such a track, when
+  // only its answer was lost, so the next try uses the same id: another id would store the track a second time.
+  private readonly unconfirmed = new Map<string, string>();
 
   constructor(
     private readonly api: Api,
     private readonly media: ImportMedia,
-    private readonly transfers: Transfers,
+    private readonly line: UploadLine,
     private readonly holdings: Holdings,
     private readonly queue: ImportQueue,
+    // How many uploaded files may wait for their fingerprint. A file from the disk costs nothing while it waits;
+    // a downloaded one may be held in memory. The fingerprint of a file above the limit is not reported.
+    private readonly mostPrints: number,
     private readonly newId: () => string = () => crypto.randomUUID(),
     // Where the explicit flags of an import's records are looked up after the run. None: they are not.
     private readonly explicitCatalogue: Catalogue | null = null,
@@ -187,9 +163,6 @@ export class Importer {
   // The look-up of explicit flags that follows the last run, so a test or a caller can wait for it. It gives
   // the number of songs it flagged.
   flagging: Promise<number> = Promise.resolve(0);
-
-  // The wait before each of the explicit look-up's requests for a single song. A test makes it instant.
-  explicitPause: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   private note(row: ImportRow, state: ImportRow['state'], note: string | null = null) {
     row.state = state;
@@ -238,7 +211,7 @@ export class Importer {
       this.coversDone.add(key);
       const mime = normalizeMime(cover.mime);
       const slot = await this.post<{ url: string }>(`cloud/art/${key}?contentType=${encodeURIComponent(mime)}`, undefined);
-      await this.transfers.put(slot.url, cover.bytes, { contentType: mime });
+      await this.line.put(slot.url, cover.bytes, { contentType: mime });
     } catch {
       // Best effort.
     }
@@ -251,37 +224,14 @@ export class Importer {
       const key = await discKeyForTrack(row.tags.AlbumArtist, row.tags.Artist, row.tags.Album);
       if (this.discsDone.has(key)) return;
       const disc = (await this.discFound(row)).picture;
-      if (!disc || disc.bytes.length > MAX_COVER_BYTES) return;
+      // Asked again after the read, because another track of the album may have sent it meanwhile.
+      if (this.discsDone.has(key) || !disc || disc.bytes.length > MAX_COVER_BYTES) return;
       this.discsDone.add(key);
       const mime = normalizeMime(disc.mime);
       const slot = await this.post<{ url: string }>(`cloud/art/${key}?contentType=${encodeURIComponent(mime)}`, undefined);
-      await this.transfers.put(slot.url, disc.bytes, { contentType: mime });
+      await this.line.put(slot.url, disc.bytes, { contentType: mime });
     } catch {
       // Best effort.
-    }
-  }
-
-  // The 128 rung. The uploader makes it because it is not billed by the second. A failure undoes nothing:
-  // the track is in the cloud, and the server encodes a stream while it sends it when no rendition is stored.
-  private async makeRendition(row: ImportRow, rpmId: string) {
-    try {
-      const rendition = await this.media.rendition(row.file, FREE_KILOBITS);
-      const slot = await this.api.json(`cloud/rendition/${rpmId}/upload?rate=${FREE_KILOBITS}`, (raw) => raw as { url: string });
-      await this.transfers.put(slot.url, rendition, { contentType: 'audio/mp4' });
-      await this.api.call(`cloud/rendition/${rpmId}?rate=${FREE_KILOBITS}`, { method: 'POST' });
-    } catch {
-      // Best effort.
-    }
-  }
-
-  // Levelling needs a measurement, and an account with no desktop has nothing else to make one. It is
-  // written to the catalogue, so every app plays the track at the same level.
-  private async measureLoudness(row: ImportRow, rpmId: string) {
-    try {
-      const reading = await this.media.loudness(row.file);
-      if (reading) await this.post('cloud/catalog/tags', { items: [{ rpmId, tags: { loudnessLufs: reading.lufs, truePeak: reading.truePeak } }] });
-    } catch {
-      // Best effort. The track plays unlevelled until something measures it.
     }
   }
 
@@ -289,12 +239,28 @@ export class Importer {
   // desktop's fingerprint pass sends one for every track in a library (FingerprintService). An account with no
   // desktop has nothing else to send them, so the import does, for each track it uploads.
   //
+  // Reading one decodes the whole track, so the files wait in a line of their own, one at a time, and no upload
+  // waits for them.
+  //
   // Sent in batches, as the desktop sends them, because the store answers each report with a lookup of its
   // whole database and allows a number of requests a day, not of reports. A batch is sent when it is full, when
-  // a run ends, and a few seconds after the last report, for an import from another app, which has no end
-  // of its own here. Best effort: a report that is not sent never fails a track.
+  // the files of a run are read, and a few seconds after the last report, for an import from another app, which
+  // has no end of its own here. Best effort: a report that is not sent never fails a track.
   private reports: FingerprintReport[] = [];
   private reportTimer: ReturnType<typeof setTimeout> | null = null;
+  private toPrint = 0;
+
+  // The fingerprints of the uploaded files, so a test or a caller can wait for them.
+  reporting: Promise<void> = Promise.resolve();
+
+  private reportLater(row: ImportRow) {
+    if (this.toPrint >= this.mostPrints) return;
+    this.toPrint++;
+    this.reporting = this.reporting.then(async () => {
+      await this.reportFingerprint(row);
+      this.toPrint--;
+    });
+  }
 
   private async reportFingerprint(row: ImportRow) {
     const title = row.tags.Title?.trim();
@@ -340,10 +306,6 @@ export class Importer {
     this.note(row, 'working', 'Web_ImportStagePreparing');
     const { bytes, sha256 } = await this.media.canonical(row.file, row.extension);
 
-    if (this.quota && !this.quota.unlimited && this.quota.usedBytes + bytes.length > this.quota.quotaBytes) {
-      throw new QuotaFull();
-    }
-
     // The account may already hold this track, from a desktop or an earlier run. Storing it again would
     // show the song twice on every screen and charge for it twice. The same audio on another record (an
     // album track and the same master on a compilation) is another track: it is uploaded as itself, and
@@ -365,54 +327,69 @@ export class Importer {
       }
     }
 
-    const rpmId = this.idFor(row);
     const path = relativePath(row.tags, row.file.name, row.extension);
+    const unconfirmed = `${sha256} ${path}`;
+    const rpmId = this.unconfirmed.get(unconfirmed) ?? this.idFor(row);
+    this.unconfirmed.delete(unconfirmed);
     // For the listing only. The sidecar and the fingerprint report keep what the file's tags say.
     const title = listedTitle(row.tags, row.file.name);
     const cover = await this.coverOf(row);
-    const sidecar = buildSidecar(row, rpmId, path, row.hasArt || row.cover ? cover : null);
+    const sidecar = new TextEncoder().encode(JSON.stringify(buildSidecar(row, rpmId, path, row.hasArt || row.cover ? cover : null)));
 
-    this.note(row, 'working', 'Web_ImportStageUploading');
-    const init = await this.post<InitAnswer>('cloud/upload/init', {
-      rpmId,
-      sha256,
-      canonicalSize: bytes.length,
-      originalSize: row.file.size,
-      extension: row.extension,
-      title,
-      artist: row.tags.Artist ?? null,
-      album: row.tags.Album ?? null,
-      relativePath: path,
-    });
+    // The service charges for both.
+    const size = bytes.length + sidecar.length;
+    await this.line.room.reserve(size);
+    try {
+      this.note(row, 'working', 'Web_ImportStageUploading');
+      const init = await this.post<InitAnswer>('cloud/upload/init', {
+        rpmId,
+        sha256,
+        canonicalSize: bytes.length,
+        originalSize: row.file.size,
+        extension: row.extension,
+        title,
+        artist: row.tags.Artist ?? null,
+        album: row.tags.Album ?? null,
+        relativePath: path,
+      });
 
-    await this.transfers.put(init.sidecarUrl, new TextEncoder().encode(JSON.stringify(sidecar)), { contentType: 'application/json' });
+      await this.line.put(init.sidecarUrl, sidecar, { contentType: 'application/json' });
 
-    if (init.status === 'challenge') {
-      if (!init.challengeId || !init.nonce || !init.ranges) throw new Error('The upload challenge arrived incomplete.');
-      const nonce = Uint8Array.from(atob(init.nonce), (c) => c.charCodeAt(0));
-      await this.post('cloud/upload/prove', { challengeId: init.challengeId, answers: await answerChallenge(bytes, nonce, init.ranges) });
-    } else {
-      await this.transfers.put(init.blobUrl!, bytes, { contentType: 'application/octet-stream', checksum: init.checksumSha256 });
+      if (init.status === 'challenge') {
+        if (!init.challengeId || !init.nonce || !init.ranges) throw new Error('The upload challenge arrived incomplete.');
+        const nonce = Uint8Array.from(atob(init.nonce), (c) => c.charCodeAt(0));
+        await this.post('cloud/upload/prove', { challengeId: init.challengeId, answers: await answerChallenge(bytes, nonce, init.ranges) });
+        this.line.lanes.sent(bytes.length);
+      } else {
+        await this.line.put(init.blobUrl!, bytes, { contentType: 'application/octet-stream', checksum: init.checksumSha256 });
+      }
+    } catch (error) {
+      this.line.room.release(size);
+      throw error;
     }
 
-    this.quota = await this.post('cloud/upload/complete', {
-      rpmId,
-      sha256,
-      relativePath: path,
-      title,
-      artist: row.tags.Artist ?? null,
-      album: row.tags.Album ?? null,
-      tags: catalogueTags(row),
-      addedAt,
-    }, readQuota);
+    try {
+      await this.line.confirmations.confirm({
+        rpmId,
+        sha256,
+        relativePath: path,
+        title,
+        artist: row.tags.Artist ?? null,
+        album: row.tags.Album ?? null,
+        tags: catalogueTags(row),
+        addedAt,
+        wantsRendition: true,
+      }, size);
+    } catch (error) {
+      this.unconfirmed.set(unconfirmed, rpmId);
+      throw error;
+    }
 
     // From here the track is in the cloud, and nothing below can undo that.
     this.note(row, 'done');
+    this.reportLater(row);
     await this.uploadCover(row, cover);
     await this.uploadDisc(row);
-    await this.makeRendition(row, rpmId);
-    await this.measureLoudness(row, rpmId);
-    await this.reportFingerprint(row);
     return rpmId;
   }
 
@@ -426,57 +403,75 @@ export class Importer {
         if (error instanceof QuotaFull) throw error;
         if (error instanceof ApiError && (error.status === 402 || error.status === 413 || error.status === 507)) throw new QuotaFull();
 
+        const busy = error instanceof ApiError && error.transient;
+        if (busy) this.line.lanes.noAnswer();
         const { key, permanent } = classify(error instanceof Error ? error.message : String(error));
-        if (permanent || attempt >= TRIES) {
-          this.note(row, 'failed', key);
-          return { failed: key, final: permanent, noAnswer: error instanceof ApiError && error.status === 0 };
-        }
+        if (permanent || attempt >= TRIES) return { failed: key, final: permanent, noAnswer: error instanceof ApiError && error.status === 0 };
+        if (busy) await this.line.pause(1000 * attempt);
       }
     }
   }
 
-  // Works through the rows, a few at a time, and gives finished the number of rows that are through, after each
-  // one. Quota full stops the whole run: a track that does not fit means the account has reached its limit.
-  async run(rows: readonly ImportRow[], atOnce: number, finished: (count: number) => void): Promise<'done' | 'full' | 'stopped'> {
-    this.running = true;
-    this.stopped = false;
+  // A row of a run. While the service gives no answer the row waits, longer each time, so a line that drops for a
+  // few minutes does not fail every track that is left.
+  private async patiently(row: ImportRow): Promise<RowOutcome> {
+    const addedAt = Math.floor(Date.now() / 1000);
+    for (let waits = 0; ; waits++) {
+      const outcome = await this.withTries(row, addedAt);
+      if (!('failed' in outcome) || !outcome.noAnswer || waits >= NO_ANSWER_WAITS) return outcome;
+      this.note(row, 'waiting');
+      await this.line.pause(Math.min(60_000, 5000 * 2 ** waits));
+    }
+  }
+
+  private async readRoom() {
+    this.line.room.learn(await this.api.json('cloud/quota', readQuota).catch(() => null));
+  }
+
+  // Works through the rows, as many at a time as the line has lanes, and gives finished the number of rows that are
+  // through, after each one. A full store stops the run: no other row starts, and the rows under way end first.
+  async run(rows: readonly ImportRow[], finished: (count: number) => void): Promise<'done' | 'full'> {
     this.coversDone.clear();
     this.discsDone.clear();
-    let full = false;
-
     for (const row of rows) this.note(row, 'waiting');
+    await this.readRoom();
 
-    try {
-      this.quota = await this.api.json('cloud/quota', readQuota);
-    } catch {
-      this.quota = null;
-    }
+    let full = false;
+    let through = 0;
+    const imported: Imported[] = [];
+    const track = async (row: ImportRow, leave: () => void) => {
+      try {
+        const outcome = await this.patiently(row);
+        if ('failed' in outcome) this.note(row, 'failed', outcome.failed);
+        // Only a track uploaded in this run. One the account already held keeps what its catalogue says.
+        else if (row.state === 'done') imported.push(importedSong(row, outcome.rpmId));
+      } catch {
+        full = true;
+        this.note(row, 'failed', 'Rpm_Error_StorageFull');
+      } finally {
+        leave();
+      }
+      finished(++through);
+    };
 
     const pending = [...rows];
-    const imported: Imported[] = [];
-    let through = 0;
-    const lane = async () => {
-      while (pending.length > 0 && !full && !this.stopped) {
-        const row = pending.shift()!;
-        try {
-          const outcome = await this.withTries(row, Math.floor(Date.now() / 1000));
-          // Only a track uploaded in this run. One the account already held keeps what its catalogue says.
-          if ('rpmId' in outcome && row.state === 'done') imported.push(importedSong(row, outcome.rpmId));
-        } catch {
-          full = true;
-          this.note(row, 'failed', 'Rpm_Error_StorageFull');
-        }
-        finished(++through);
+    const started: Promise<void>[] = [];
+    while (pending.length > 0) {
+      const leave = await this.line.lanes.enter(pending[0]!.file.size);
+      // The store may have filled up while this row waited for its lane.
+      if (full) {
+        leave();
+        break;
       }
-    };
-    await Promise.all(Array.from({ length: atOnce }, lane));
-    await this.sendReports();
+      started.push(track(pending.shift()!, leave));
+    }
+    await Promise.all(started);
 
     for (const row of pending) this.note(row, 'ready');
-    this.running = false;
-    // After the run, never in its way.
+    // Both after the run, never in its way.
+    this.reporting = this.reporting.then(() => this.sendReports());
     this.flagging = this.flagExplicit(imported).catch(() => 0);
-    return full ? 'full' : this.stopped ? 'stopped' : 'done';
+    return full ? 'full' : 'done';
   }
 
   // Looks up the explicit flag of the records this run uploaded, and writes the flags found onto their
@@ -503,7 +498,7 @@ export class Importer {
       const open = record.filter((one) => !flags.has(one.rpmId) && wants(one.song.advisory));
       if (open.length) {
         try {
-          const store = await askStore(catalogue, ask.artist, ask.title, open.map((one) => ({ ...one.song, artist: one.artist })), this.explicitPause);
+          const store = await askStore(catalogue, ask.artist, ask.title, open.map((one) => ({ ...one.song, artist: one.artist })), this.line.pause);
           for (const [rpmId, advisory] of flagsBySong(open, store.explicit)) flags.set(rpmId, advisory);
           reached = store.whole;
         } catch {
@@ -524,22 +519,14 @@ export class Importer {
     return flagged;
   }
 
-  stop() {
-    this.stopped = true;
-  }
-
   // One row on its own, for an import from another app: uploaded (or found already held) with the given
   // date added. Returns the track's id, or why it failed. A full store throws QuotaFull, so the caller can
-  // stop the whole import.
+  // stop the whole import. The caller holds a lane of the line while this runs.
   async importOne(row: ImportRow, addedAt: number): Promise<RowOutcome> {
-    if (this.quota === null) {
-      try {
-        this.quota = await this.api.json('cloud/quota', readQuota);
-      } catch {
-        this.quota = null;
-      }
-    }
-    return this.withTries(row, addedAt);
+    if (!this.line.room.known) await this.readRoom();
+    const outcome = await this.withTries(row, addedAt);
+    if ('failed' in outcome) this.note(row, 'failed', outcome.failed);
+    return outcome;
   }
 }
 

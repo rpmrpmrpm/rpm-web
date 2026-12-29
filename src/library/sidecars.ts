@@ -3,7 +3,7 @@
 // the track goes back to a computer is written here as well as on the catalogue row.
 
 import { ApiError, type Api } from '../api/http';
-import type { Transfers } from '../import/importer';
+import type { Transfers } from '../api/transfers';
 import type { TagSet } from './tag-fields';
 
 export class Sidecars {

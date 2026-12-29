@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { readTrack, type CloudTrack } from '../../src/api/wire';
 import { EQ_BANDS, EQ_PRESETS, Equalizer, MAX_GAIN_DB } from '../../src/audio/equalizer.js';
 import { heardListen, listenCounts, ListenTally, worthRecording } from '../../src/audio/listen';
-import { LoudnessMeter, MEASURE_RATE } from '../../src/import/loudness';
 import { groupAlbums, type CloudAlbum } from '../../src/library/albums';
 import {
   buildArtistWall,
@@ -523,66 +522,6 @@ describe('the play log', () => {
     await pass;
     expect(plays.everythingPlayed().size).toBe(0);
     expect(saved.get('v')).toBeUndefined();
-  });
-});
-
-function sine(hertz: number, peak: number, seconds: number) {
-  const frames = Math.round(MEASURE_RATE * seconds);
-  const samples = new Float32Array(frames * 2);
-  for (let frame = 0; frame < frames; frame++) {
-    const value = peak * Math.sin((2 * Math.PI * hertz * frame) / MEASURE_RATE);
-    samples[frame * 2] = value;
-    samples[frame * 2 + 1] = value;
-  }
-  return { samples, frames };
-}
-
-describe('the loudness meter', () => {
-  // The reference signal of EBU Tech 3341: a stereo 1 kHz sine at -23 dBFS reads -23 LUFS.
-  it('reads the reference signal', () => {
-    const { samples, frames } = sine(1000, 10 ** (-23 / 20), 10);
-    const meter = new LoudnessMeter(MEASURE_RATE);
-    meter.add(samples, frames);
-    expect(meter.integratedLufs).toBeCloseTo(-23, 1);
-  });
-
-  it('reads the same in blocks as in one go', () => {
-    const { samples, frames } = sine(440, 0.1, 5);
-    const whole = new LoudnessMeter(MEASURE_RATE);
-    whole.add(samples, frames);
-    const parts = new LoudnessMeter(MEASURE_RATE);
-    for (let at = 0; at < frames; at += 8192) {
-      const part = samples.subarray(at * 2, Math.min(frames, at + 8192) * 2);
-      parts.add(part, part.length / 2);
-    }
-    expect(parts.integratedLufs).toBeCloseTo(whole.integratedLufs, 6);
-  });
-
-  it('leaves silence out of the average', () => {
-    const { samples, frames } = sine(1000, 10 ** (-23 / 20), 5);
-    const meter = new LoudnessMeter(MEASURE_RATE);
-    meter.add(samples, frames);
-    meter.add(new Float32Array(frames * 2), frames);
-    expect(Math.abs(meter.integratedLufs + 23)).toBeLessThan(0.2);
-  });
-
-  it('reads silence as no reading', () => {
-    const meter = new LoudnessMeter(MEASURE_RATE);
-    meter.add(new Float32Array(48000 * 2), 48000);
-    expect(meter.integratedLufs).toBe(-Infinity);
-  });
-
-  it('finds a peak that falls between the samples', () => {
-    const { samples, frames } = sine(MEASURE_RATE / 4, 1, 1);
-    const shifted = new Float32Array(samples.length);
-    for (let frame = 0; frame < frames; frame++) {
-      const value = Math.sin((2 * Math.PI * frame) / 4 + Math.PI / 4);
-      shifted[frame * 2] = value;
-      shifted[frame * 2 + 1] = value;
-    }
-    const meter = new LoudnessMeter(MEASURE_RATE);
-    meter.add(shifted, frames);
-    expect(meter.truePeak).toBeGreaterThan(0.95);
   });
 });
 

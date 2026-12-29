@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { QuotaFull } from '../../src/import/importer';
+import { UploadLanes } from '../../src/import/upload-lanes';
+import { QuotaFull } from '../../src/import/upload-line';
 import { albumBatches, estimate, mergeDetails } from '../../src/migration/merge';
 import { deviceId, tagRule, type RemoteFile, type SourceKind, type SourceLibrary, type SourceTrack } from '../../src/migration/model';
 import type { TrackTags } from '../../src/import/queue';
@@ -95,7 +96,7 @@ const picked = (lib: SourceLibrary, skip: string[] = []) =>
     return [t.sourceId, { file: new File([new Uint8Array(4)], path.split('/').pop()!), path: path.slice(1) }];
   }));
 
-async function run(lib: SourceLibrary, options: { store?: MemoryRecordStore; importer?: FakeImporter; cloud?: FakeCloud; server?: MediaServer | null; skip?: string[]; signal?: AbortSignal; onProgress?: (p: RunProgress) => void } = {}) {
+async function run(lib: SourceLibrary, options: { store?: MemoryRecordStore; importer?: FakeImporter; cloud?: FakeCloud; server?: MediaServer | null; skip?: string[]; signal?: AbortSignal; lanes?: number; onProgress?: (p: RunProgress) => void } = {}) {
   const store = options.store ?? new MemoryRecordStore();
   const record = await MigrationRecord.open(store, 'user-1', lib);
   const importer = options.importer ?? new FakeImporter();
@@ -104,7 +105,7 @@ async function run(lib: SourceLibrary, options: { store?: MemoryRecordStore; imp
   let clock = Date.parse('2026-01-01T00:00:00Z');
   const stages: string[] = [];
   const end = await runMigration({
-    library: lib, record, importer, cloud, server: options.server ?? null, picked: picked(lib, options.skip),
+    library: lib, record, importer, cloud, server: options.server ?? null, lanes: new UploadLanes({ start: options.lanes ?? 1, most: options.lanes ?? 1, bytes: 1e9 }), picked: picked(lib, options.skip),
     label: lib.name, progress: (p) => { stages.push(p.stage); options.onProgress?.(p); }, signal: options.signal ?? new AbortController().signal,
     now: () => clock,
     delay: async (ms) => { clock += ms; },
@@ -440,6 +441,139 @@ describe('the web import run', () => {
 
     expect(cloud.lists).toHaveLength(1);
     expect(cloud.lists[0]!.trackIds).toEqual(['id-A.flac', 'id-C.flac']);
+  });
+});
+
+// An importer that ends a track when the test says so.
+class HeldImporter extends FakeImporter {
+  readonly under = new Map<string, () => void>();
+  most = 0;
+  override async importOne(file: File, path: string, addedAt: number, replace: Partial<TrackTags>) {
+    await new Promise<void>((go) => {
+      this.under.set(file.name, go);
+      this.most = Math.max(this.most, this.under.size);
+    });
+    this.under.delete(file.name);
+    return super.importOne(file, path, addedAt, replace);
+  }
+  async end(...names: string[]) {
+    for (const name of names) this.under.get(name)!();
+    await settled();
+  }
+}
+const settled = () => new Promise((done) => setTimeout(done, 0));
+
+describe('several tracks at a time', () => {
+  it('fills the lanes across albums, and sends an album\'s details when its last track is through', async () => {
+    const importer = new HeldImporter();
+    const cloud = new FakeCloud();
+    const lib = library([local('a1', 'First', 'A1', { rating: 8 }), local('a2', 'First', 'A2', { rating: 6, trackNumber: 2 }), local('b1', 'Second', 'B1', { rating: 4 }), local('b2', 'Second', 'B2', { trackNumber: 2 })]);
+    const reports: RunProgress[] = [];
+    const running = run(lib, { importer, cloud, lanes: 3, onProgress: (p) => reports.push(p) });
+    await settled();
+    expect([...importer.under.keys()]).toEqual(['A1.flac', 'A2.flac', 'B1.flac']);
+    // The card has the first album that is not through, with every track that is under way.
+    expect(reports.at(-1)!.album).toMatchObject({ title: 'First', tracks: [{ state: 'working' }, { state: 'working' }] });
+
+    await importer.end('B1.flac', 'A1.flac');
+    expect([...importer.under.keys()]).toEqual(['A2.flac', 'B2.flac']);
+    expect(cloud.ratings).toEqual([]);
+    expect(reports.at(-1)!.album).toMatchObject({ title: 'First', tracks: [{ state: 'done' }, { state: 'working' }] });
+    await importer.end('A2.flac');
+    expect(cloud.ratings.map((r) => r.rating)).toEqual([8, 6]);
+    expect(reports.at(-1)!.album!.title).toBe('Second');
+
+    await importer.end('B2.flac');
+    const { end, record } = await running;
+    expect(end).toBe('finished');
+    expect(record.counts().imported).toBe(4);
+    expect(cloud.ratings.map((r) => r.rating)).toEqual([8, 6, 4]);
+  });
+
+  it('never runs two entries of one file or one song at the same time', async () => {
+    const importer = new HeldImporter();
+    const twice = local('s2', 'Record', 'One', { file: { kind: 'local', path: '/Users/test/Music/Band/Other/One again.flac' } });
+    const lib = library([local('s1', 'Record', 'One'), twice, local('s3', 'Record', 'Three', { file: local('s1', 'Record', 'One').file, title: 'Another name' })]);
+    const running = run(lib, { importer, lanes: 3 });
+    await settled();
+    expect(importer.under.size).toBe(1);
+    await importer.end('One.flac');
+    const { record } = await running;
+    expect(importer.calls).toHaveLength(1);
+    expect(record.counts()).toMatchObject({ imported: 1, alreadyInRpm: 2 });
+  });
+
+  it('starts nothing after the store is full, and keeps what the tracks under way brought in', async () => {
+    const importer = new HeldImporter();
+    importer.full.add('Users/test/Music/Band/First/A1.flac');
+    const cloud = new FakeCloud();
+    const lib = library([local('a1', 'First', 'A1'), local('b1', 'Second', 'B1', { rating: 4 }), local('c1', 'Third', 'C1')],
+      { playlists: [{ sourceId: 'p', name: 'List', folder: [], trackIds: ['a1', 'b1', 'c1'], unresolved: [], smart: false }] });
+    const running = run(lib, { importer, cloud, lanes: 2 });
+    await settled();
+    await importer.end('A1.flac');
+    expect([...importer.under.keys()]).toEqual(['B1.flac']);
+    await importer.end('B1.flac');
+    const { end, record } = await running;
+    expect(end).toBe('cloudfull');
+    expect(record.counts()).toMatchObject({ imported: 1, waiting: 2 });
+    expect(cloud.ratings.map((r) => r.rating)).toEqual([4]);
+    expect(cloud.lists[0]!.trackIds).toEqual(['id-B1.flac']);
+  });
+
+  it('counts the albums under way when it checks the room, and waits for them before it stops', async () => {
+    const importer = new HeldImporter();
+    importer.known.add('Users/test/Music/Band/First/A1.flac');
+    const cloud = new FakeCloud();
+    cloud.space = { used: 0, quota: 150, unlimited: false };
+    const lib = library([local('a1', 'First', 'A1'), local('b1', 'Second', 'B1'), local('c1', 'Third', 'C1')]);
+    const running = run(lib, { importer, cloud, lanes: 3 });
+    await settled();
+    // Each album has 100 bytes, so the second one waits for the first.
+    expect([...importer.under.keys()]).toEqual(['A1.flac']);
+    await importer.end('A1.flac');
+    // The account held the first one already, so the second one fits, and the third does not.
+    expect([...importer.under.keys()]).toEqual(['B1.flac']);
+    await importer.end('B1.flac');
+    const { end, record } = await running;
+    expect(end).toBe('cloudfull');
+    expect(record.counts()).toMatchObject({ imported: 1, alreadyInRpm: 1, waiting: 1 });
+  });
+
+  it('pauses when the tracks under way have ended', async () => {
+    const importer = new HeldImporter();
+    const stop = new AbortController();
+    const lib = library([local('a1', 'First', 'A1'), local('b1', 'Second', 'B1'), local('c1', 'Third', 'C1')]);
+    const running = run(lib, { importer, lanes: 2, signal: stop.signal });
+    await settled();
+    stop.abort();
+    await importer.end('A1.flac', 'B1.flac');
+    const { end, record } = await running;
+    expect(end).toBe('paused');
+    expect(record.counts()).toMatchObject({ imported: 2, waiting: 1 });
+  });
+
+  it('says it waits only when every track under way does', async () => {
+    const importer = new HeldImporter();
+    importer.first.set('Users/test/Music/Band/First/A1.flac', ['noanswer']);
+    const reports: RunProgress[] = [];
+    const lib = library([local('a1', 'First', 'A1'), local('b1', 'Second', 'B1')]);
+    const running = run(lib, { importer, lanes: 2, onProgress: (p) => reports.push(p) });
+    await settled();
+    await importer.end('A1.flac');
+    expect(reports.some((p) => p.stage === 'waiting')).toBe(false);
+    await importer.end('A1.flac', 'B1.flac');
+    expect((await running).record.counts().imported).toBe(2);
+  });
+
+  it('imports a large library with every lane in use', async () => {
+    const importer = new FakeImporter();
+    const lib = library(Array.from({ length: 400 }, (_, i) => local(`s${i}`, `Album ${i % 60}`, `Song ${i}`, { trackNumber: i, rating: 2 })));
+    const { end, record, cloud } = await run(lib, { importer, lanes: 10 });
+    expect(end).toBe('finished');
+    expect(record.counts()).toMatchObject({ imported: 400, waiting: 0 });
+    expect(new Set(importer.calls.map((c) => c.path)).size).toBe(400);
+    expect(cloud.ratings).toHaveLength(400);
   });
 });
 
